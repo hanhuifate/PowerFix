@@ -1,0 +1,13 @@
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+.env
+.env.*
+local.properties
+build/
+__pycache__/
