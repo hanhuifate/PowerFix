@@ -1,4 +1,4 @@
-# PowerFix 1.4
+# PowerFix 1.5
 
 [下载已签名的 PowerFix APK](https://github.com/hanhuifate/PowerFix/releases/latest)。
 
@@ -8,6 +8,21 @@
 2. 在 Android 11 及以上的手机开启开发者选项和无线调试。打开 PowerFix，点「打开无线调试设置」。
 3. 在系统无线调试页面选择使用配对码配对。在 PowerFix 通知中填写六位码并提交。也可分屏从应用内提交。
 4. 没选默认助理或仍是小爱时，PowerFix 会为手机主用户设置并核对 Google 的默认助理角色。成功后试一次长按电源键。已有授权且已选助理的设备可直接点「应用设置」。
+
+## HyperOS 上切换应用后唤不出 Gemini
+
+### 原因
+
+在 Redmi K80（HyperOS 4.0.3.0）上复现时，HyperOS 的后台省电策略冻结了 Google 的语音助手进程。一次故障中，系统在冻结后约 35 毫秒收到了电源键长按请求，追踪里没看到 Google 收到正常唤出浮窗时的 Binder 调用。
+
+把 Google 的省电策略设为「无限制」后，K80 的系统日志显示该应用被排除在这项限制之外。如果助手已经被冻结，重新绑定可以恢复当前会话。
+
+### 修复步骤
+
+1. 在 PowerFix 的「HyperOS 助手修复」中打开 Google 应用信息，进入「省电策略」并选择「无限制」。
+2. 返回 PowerFix，点「重新绑定助手」，然后试一次长按电源键。重新绑定需要 PowerFix 已授权，且 Google 已是默认数字助理。
+
+v1.5 已在 Redmi K80 上覆盖安装验证。点「重新绑定助手」后，切到系统设置停留 12 秒，再长按电源键成功唤出 Gemini。其他 HyperOS 机型尚未实测。
 
 ## 构建
 

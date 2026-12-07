@@ -6,6 +6,8 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.SystemClock;
 import android.os.UserManager;
 import android.provider.Settings;
 
@@ -13,6 +15,10 @@ final class PowerFixSettings {
     static final String GOOGLE_PACKAGE = "com.google.android.googlequicksearchbox";
     private static final String GOOGLE_ASSISTANT =
             GOOGLE_PACKAGE + "/com.google.android.voiceinteraction.GsaVoiceInteractionService";
+    private static final ComponentName GOOGLE_COMPONENT =
+            ComponentName.unflattenFromString(GOOGLE_ASSISTANT);
+    private static final String VOICE_SERVICE = "voice_interaction_service";
+    private static final long SERVICE_SWITCH_DELAY_MS = 500;
 
     static boolean hasPermission(Context context) {
         return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
@@ -27,12 +33,28 @@ final class PowerFixSettings {
     static boolean googleIsAvailable(Context context) {
         try {
             ServiceInfo service = context.getPackageManager().getServiceInfo(
-                    ComponentName.unflattenFromString(GOOGLE_ASSISTANT), 0);
+                    GOOGLE_COMPONENT, 0);
             return service.enabled && service.applicationInfo.enabled
                     && Manifest.permission.BIND_VOICE_INTERACTION.equals(service.permission);
         } catch (PackageManager.NameNotFoundException error) {
             return false;
         }
+    }
+
+    static boolean isHyperOs() {
+        String manufacturer = Build.MANUFACTURER;
+        return ("Xiaomi".equalsIgnoreCase(manufacturer)
+                || "Redmi".equalsIgnoreCase(manufacturer)
+                || "POCO".equalsIgnoreCase(manufacturer))
+                && Build.VERSION.INCREMENTAL.startsWith("OS");
+    }
+
+    private static boolean isGoogleComponent(String value) {
+        return value != null && GOOGLE_COMPONENT.equals(ComponentName.unflattenFromString(value));
+    }
+
+    static boolean googleIsSelected(Context context) {
+        return isGoogleComponent(Settings.Secure.getString(context.getContentResolver(), "assistant"));
     }
 
     static boolean isUnsetOrXiaomiAssistant(String value) {
@@ -70,7 +92,7 @@ final class PowerFixSettings {
         return true;
     }
 
-    static void apply(Context context) {
+    static synchronized void apply(Context context) {
         if (!hasPermission(context)) {
             throw new IllegalStateException("PowerFix 还没有系统设置写入权限。");
         }
@@ -84,12 +106,41 @@ final class PowerFixSettings {
             voiceService = GOOGLE_ASSISTANT;
         }
 
-        boolean voiceSaved = Settings.Secure.putString(resolver, "voice_interaction_service", voiceService);
+        boolean voiceSaved = Settings.Secure.putString(resolver, VOICE_SERVICE, voiceService);
         boolean powerSaved = Settings.Global.putString(resolver, "power_button_long_press", "5");
         if (!voiceSaved || !powerSaved
-                || !voiceService.equals(Settings.Secure.getString(resolver, "voice_interaction_service"))
+                || !voiceService.equals(Settings.Secure.getString(resolver, VOICE_SERVICE))
                 || !"5".equals(Settings.Global.getString(resolver, "power_button_long_press"))) {
             throw new IllegalStateException("系统没有保留写入的助理设置，请检查手机的系统限制。");
+        }
+    }
+
+    static synchronized void rebindGoogle(Context context) {
+        if (!isHyperOs() || !canChooseDefault(context) || !hasPermission(context)
+                || !googleIsAvailable(context) || !googleIsSelected(context)) {
+            throw new IllegalStateException("请先完成授权并将 Google 设为默认数字助理。");
+        }
+        ContentResolver resolver = context.getContentResolver();
+        String original = Settings.Secure.getString(resolver, VOICE_SERVICE);
+        boolean alreadyEmpty = original == null || original.isEmpty();
+        if (!alreadyEmpty && !isGoogleComponent(original)) {
+            throw new IllegalStateException("当前语音助手服务与 Google 不一致，请先点「应用设置」。");
+        }
+        // An empty string disables the active implementation. Give its observer time to unbind it.
+        try {
+            if (!Settings.Secure.putString(resolver, VOICE_SERVICE, "")) {
+                throw new IllegalStateException("系统未能暂停 Google 语音助手服务。");
+            }
+            SystemClock.sleep(SERVICE_SWITCH_DELAY_MS);
+        } finally {
+            String current = Settings.Secure.getString(resolver, VOICE_SERVICE);
+            if ((current == null || current.isEmpty()) && googleIsSelected(context)) {
+                Settings.Secure.putString(resolver, VOICE_SERVICE, alreadyEmpty ? GOOGLE_ASSISTANT : original);
+            }
+        }
+        if (!googleIsSelected(context)
+                || !isGoogleComponent(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
+            throw new IllegalStateException("系统未能恢复 Google 语音助手服务，请点「应用设置」后再试。");
         }
     }
 

@@ -3,13 +3,16 @@ package com.operit.powerfix;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -22,6 +25,10 @@ public final class BootActivity extends Activity {
     private TextView status;
     private Button apply;
     private LinearLayout pairing;
+    private LinearLayout hyperOsRepair;
+    private TextView repairHint;
+    private Button rebind;
+    private boolean rebinding;
     private EditText code;
     private EditText port;
 
@@ -56,6 +63,17 @@ public final class BootActivity extends Activity {
         code = addNumberField(pairing, "六位配对码", 6);
         port = addNumberField(pairing, "配对端口（自动发现失败时填写）", 5);
         addButton(pairing, "授权并应用", this::submitCode);
+
+        hyperOsRepair = new LinearLayout(this);
+        hyperOsRepair.setOrientation(LinearLayout.VERTICAL);
+        hyperOsRepair.setPadding(0, dp(20), 0, 0);
+        column.addView(hyperOsRepair);
+        addText(hyperOsRepair, "HyperOS 助手修复", 18, 8);
+        addText(hyperOsRepair, "切换应用后唤不出 Gemini 时，在 Google 应用信息里点「省电策略」，选「无限制」。返回后点「重新绑定助手」。", 15, 8);
+        addButton(hyperOsRepair, "打开 Google 应用信息", this::openGoogleAppInfo);
+        rebind = addButton(hyperOsRepair, "重新绑定助手", this::rebindAssistant);
+        repairHint = addText(hyperOsRepair, "", 15, 8);
+        repairHint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         refresh();
     }
 
@@ -86,7 +104,56 @@ public final class BootActivity extends Activity {
         }
         status.setText(message);
         apply.setVisibility(granted && !chooseGoogle ? View.VISIBLE : View.GONE);
+        apply.setEnabled(!rebinding);
         pairing.setVisibility(wirelessSupported && (!granted || chooseGoogle) ? View.VISIBLE : View.GONE);
+        boolean googleSelected = PowerFixSettings.googleIsSelected(this);
+        hyperOsRepair.setVisibility(PowerFixSettings.isHyperOs()
+                && PowerFixSettings.canChooseDefault(this) && PowerFixSettings.googleIsAvailable(this)
+                ? View.VISIBLE : View.GONE);
+        rebind.setEnabled(granted && googleSelected && !rebinding);
+        String hint = !granted ? "先完成上方的授权。" : !googleSelected ? "先在系统中将 Google 设为默认数字助理。" : "";
+        repairHint.setText(hint);
+        repairHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void openGoogleAppInfo() {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", PowerFixSettings.GOOGLE_PACKAGE, null));
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            PairingService.setStatus(this, "请到系统设置的应用管理中打开 Google 的应用信息。");
+        }
+    }
+
+    private void rebindAssistant() {
+        if (rebinding) {
+            return;
+        }
+        rebinding = true;
+        PairingService.setStatus(this, "正在重新绑定 Google 助手…");
+        refresh();
+        Context context = getApplicationContext();
+        new Thread(() -> {
+            String message;
+            try {
+                PowerFixSettings.rebindGoogle(context);
+                message = "助手服务设置已恢复。请长按电源键验证 Gemini。";
+            } catch (IllegalStateException error) {
+                message = error.getMessage();
+            } catch (RuntimeException error) {
+                Log.w("PowerFix", "Could not rebind the Google assistant", error);
+                message = "重新绑定失败，请检查授权后点「应用设置」再试。";
+            }
+            String result = message;
+            runOnUiThread(() -> {
+                rebinding = false;
+                PairingService.setStatus(context, result);
+                if (!isDestroyed()) {
+                    refresh();
+                }
+            });
+        }, "PowerFix-AssistantRebind").start();
     }
 
     private void beginPairing() {
