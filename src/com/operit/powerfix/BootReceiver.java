@@ -14,8 +14,7 @@ public final class BootReceiver extends BroadcastReceiver {
         PendingResult pending = goAsync();
         PowerFixSettings.WORKER.execute(() -> {
             try {
-                PowerFixSettings.recoverPendingRebind(context);
-                PowerFixSettings.apply(context);
+                PowerFixSettings.onSystemEvent(context, intent.getAction());
             } catch (RuntimeException error) {
                 Log.w("PowerFix", "Could not apply the assistant settings", error);
             } finally {

@@ -71,7 +71,7 @@ public final class BootActivity extends Activity {
         addText(hyperOsRepair, "HyperOS 助手修复", 18, 8);
         addText(hyperOsRepair, "切换应用后唤不出 Gemini 时，在 Google 应用信息里点「省电策略」，选「无限制」。返回后点「重新绑定助手」。", 15, 8);
         addButton(hyperOsRepair, "打开 Google 应用信息", this::openGoogleAppInfo);
-        rebind = addButton(hyperOsRepair, "重新绑定助手", this::rebindAssistant);
+        rebind = addButton(hyperOsRepair, "重新绑定助手（清会话并恢复）", this::rebindAssistant);
         if (Build.VERSION.SDK_INT >= 28) {
             addText(hyperOsRepair, "第二次长按没反应时，可在无障碍设置中开启「PowerFix 浮窗清理」。它会在检测到 Gemini 窗口关闭后重新绑定。", 15, 8);
             addButton(hyperOsRepair, "打开无障碍设置", this::openAccessibilitySettings);
@@ -158,7 +158,7 @@ public final class BootActivity extends Activity {
         PowerFixSettings.WORKER.execute(() -> {
             String message;
             try {
-                PowerFixSettings.rebindGoogle(context);
+                PowerFixSettings.rebindGoogle(context, "manual");
                 message = "助手服务设置已恢复。请长按电源键验证 Gemini。";
             } catch (IllegalStateException error) {
                 message = error.getMessage();

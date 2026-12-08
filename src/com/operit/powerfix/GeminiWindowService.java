@@ -3,14 +3,20 @@ package com.operit.powerfix;
 import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import java.util.HashSet;
 import java.util.Set;
 
 public final class GeminiWindowService extends AccessibilityService {
+    private static final long CLEANUP_INTERVAL_MS = 3000;
     private final Set<Integer> geminiWindows = new HashSet<>();
+    private final Handler main = new Handler(Looper.getMainLooper());
     private volatile int generation;
+    private long lastCleanup = -CLEANUP_INTERVAL_MS;
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -26,16 +32,25 @@ public final class GeminiWindowService extends AccessibilityService {
                 && (event.getWindowChanges() & AccessibilityEvent.WINDOWS_CHANGE_REMOVED) != 0
                 && geminiWindows.remove(window) && geminiWindows.isEmpty()) {
             int closed = ++generation;
-            PowerFixSettings.WORKER.execute(() -> {
-                try {
-                    if (closed == generation && PowerFixSettings.hasPermission(this)
-                            && PowerFixSettings.googleIsSelected(this)) {
-                        PowerFixSettings.rebindGoogle(getApplicationContext());
-                    }
-                } catch (RuntimeException error) {
-                    Log.w("PowerFix", "Could not reset the Gemini session after window removal", error);
+            long delay = Math.max(0, lastCleanup + CLEANUP_INTERVAL_MS - SystemClock.elapsedRealtime());
+            main.postDelayed(() -> {
+                if (closed != generation) {
+                    return;
                 }
-            });
+                lastCleanup = SystemClock.elapsedRealtime();
+                PowerFixSettings.WORKER.execute(() -> rebindIfClosed(closed));
+            }, delay);
+        }
+    }
+
+    private void rebindIfClosed(int closed) {
+        try {
+            if (closed == generation && PowerFixSettings.hasPermission(this)
+                    && PowerFixSettings.googleIsSelected(this)) {
+                PowerFixSettings.rebindGoogle(getApplicationContext(), "Gemini window closed");
+            }
+        } catch (RuntimeException error) {
+            Log.w("PowerFix", "Could not reset the Gemini session after window removal", error);
         }
     }
 
