@@ -1,15 +1,21 @@
 package com.operit.powerfix;
 
 import android.Manifest;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.SystemClock;
 import android.os.UserManager;
 import android.provider.Settings;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 final class PowerFixSettings {
     static final String GOOGLE_PACKAGE = "com.google.android.googlequicksearchbox";
@@ -19,6 +25,10 @@ final class PowerFixSettings {
             ComponentName.unflattenFromString(GOOGLE_ASSISTANT);
     private static final String VOICE_SERVICE = "voice_interaction_service";
     private static final long SERVICE_SWITCH_DELAY_MS = 500;
+    private static final long RECOVERY_DELAY_MS = 2000;
+    private static final String PENDING_REBIND = "pending_voice_service";
+    static final Executor WORKER = Executors.newSingleThreadExecutor(
+            task -> new Thread(task, "PowerFix-Settings"));
 
     static boolean hasPermission(Context context) {
         return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
@@ -46,7 +56,8 @@ final class PowerFixSettings {
         return ("Xiaomi".equalsIgnoreCase(manufacturer)
                 || "Redmi".equalsIgnoreCase(manufacturer)
                 || "POCO".equalsIgnoreCase(manufacturer))
-                && Build.VERSION.INCREMENTAL.startsWith("OS");
+                && (Build.VERSION.INCREMENTAL.startsWith("OS")
+                || Build.VERSION.INCREMENTAL.startsWith("V816."));
     }
 
     private static boolean isGoogleComponent(String value) {
@@ -121,29 +132,31 @@ final class PowerFixSettings {
             throw new IllegalStateException("请先完成授权并将 Google 设为默认数字助理。");
         }
         ContentResolver resolver = context.getContentResolver();
+        recoverPendingRebind(context);
         String original = Settings.Secure.getString(resolver, VOICE_SERVICE);
-        boolean alreadyEmpty = original == null || original.isEmpty();
-        if (!alreadyEmpty && !isGoogleComponent(original)) {
-            throw new IllegalStateException("当前语音助手服务与 Google 不一致，请先点「应用设置」。");
+        if (!isGoogleComponent(original)) {
+            if (!Settings.Secure.putString(resolver, VOICE_SERVICE, GOOGLE_ASSISTANT)
+                    || !isGoogleComponent(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
+                throw new IllegalStateException("系统未能保存 Google 语音助手服务。");
+            }
+            return;
         }
-        String fallback = alreadyEmpty ? GOOGLE_ASSISTANT : original;
-        // An empty string disables the active implementation. Give its observer time to unbind it.
+        SharedPreferences backup = recoveryState(context);
+        if (!backup.edit().putString(PENDING_REBIND, original).commit()) {
+            throw new IllegalStateException("无法备份语音助手服务，已取消重新绑定。");
+        }
         try {
+            AlarmManager alarms = context.getSystemService(AlarmManager.class);
+            PendingIntent recovery = recoveryIntent(context, PendingIntent.FLAG_UPDATE_CURRENT);
+            // The broadcast can restart our process if it dies before the finally block.
+            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + RECOVERY_DELAY_MS, recovery);
             if (!Settings.Secure.putString(resolver, VOICE_SERVICE, "")) {
                 throw new IllegalStateException("系统未能暂停 Google 语音助手服务。");
             }
             SystemClock.sleep(SERVICE_SWITCH_DELAY_MS);
         } finally {
-            String current = Settings.Secure.getString(resolver, VOICE_SERVICE);
-            // The default assistant can change while the observer unbinds the service.
-            // Restore the snapshot if the setting is still empty, or keep a replacement already written by the system.
-            if (current == null || current.isEmpty()) {
-                Settings.Secure.putString(resolver, VOICE_SERVICE, fallback);
-                current = Settings.Secure.getString(resolver, VOICE_SERVICE);
-                if (current == null || current.isEmpty()) {
-                    throw new IllegalStateException("系统未能恢复语音助手服务，请立即点「应用设置」恢复。");
-                }
-            }
+            recoverPendingRebind(context);
         }
         if (!googleIsSelected(context)) {
             throw new IllegalStateException("默认数字助理已变更，语音助手服务设置已保留。");
@@ -151,6 +164,46 @@ final class PowerFixSettings {
         if (!isGoogleComponent(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
             throw new IllegalStateException("系统未能恢复 Google 语音助手服务，请点「应用设置」后再试。");
         }
+    }
+
+    static synchronized void recoverPendingRebind(Context context) {
+        SharedPreferences backup = recoveryState(context);
+        String original = backup.getString(PENDING_REBIND, null);
+        if (original == null || !hasPermission(context)) {
+            return;
+        }
+        ContentResolver resolver = context.getContentResolver();
+        RuntimeException failure = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                String current = Settings.Secure.getString(resolver, VOICE_SERVICE);
+                if (current == null || current.isEmpty()) {
+                    Settings.Secure.putString(resolver, VOICE_SERVICE, original);
+                    current = Settings.Secure.getString(resolver, VOICE_SERVICE);
+                }
+                if (current != null && !current.isEmpty()) {
+                    backup.edit().remove(PENDING_REBIND).commit();
+                    PendingIntent recovery = recoveryIntent(context, PendingIntent.FLAG_NO_CREATE);
+                    if (recovery != null) {
+                        recovery.cancel();
+                    }
+                    return;
+                }
+            } catch (RuntimeException error) {
+                failure = error;
+            }
+        }
+        throw new IllegalStateException("暂时无法恢复语音助手服务。已保留备份，重新打开 PowerFix 可再试。", failure);
+    }
+
+    private static SharedPreferences recoveryState(Context context) {
+        return context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("voice_service_recovery", Context.MODE_PRIVATE);
+    }
+
+    private static PendingIntent recoveryIntent(Context context, int flags) {
+        return PendingIntent.getBroadcast(context, 0, new Intent(context, RebindRecoveryReceiver.class),
+                flags | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private PowerFixSettings() { }

@@ -11,10 +11,16 @@ public final class BootReceiver extends BroadcastReceiver {
         if (!PowerFixSettings.hasPermission(context)) {
             return;
         }
-        try {
-            PowerFixSettings.apply(context);
-        } catch (RuntimeException error) {
-            Log.w("PowerFix", "Could not apply the assistant settings", error);
-        }
+        PendingResult pending = goAsync();
+        PowerFixSettings.WORKER.execute(() -> {
+            try {
+                PowerFixSettings.recoverPendingRebind(context);
+                PowerFixSettings.apply(context);
+            } catch (RuntimeException error) {
+                Log.w("PowerFix", "Could not apply the assistant settings", error);
+            } finally {
+                pending.finish();
+            }
+        });
     }
 }
