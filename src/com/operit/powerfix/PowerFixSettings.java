@@ -126,6 +126,7 @@ final class PowerFixSettings {
         if (!alreadyEmpty && !isGoogleComponent(original)) {
             throw new IllegalStateException("当前语音助手服务与 Google 不一致，请先点「应用设置」。");
         }
+        String fallback = alreadyEmpty ? GOOGLE_ASSISTANT : original;
         // An empty string disables the active implementation. Give its observer time to unbind it.
         try {
             if (!Settings.Secure.putString(resolver, VOICE_SERVICE, "")) {
@@ -134,12 +135,20 @@ final class PowerFixSettings {
             SystemClock.sleep(SERVICE_SWITCH_DELAY_MS);
         } finally {
             String current = Settings.Secure.getString(resolver, VOICE_SERVICE);
-            if ((current == null || current.isEmpty()) && googleIsSelected(context)) {
-                Settings.Secure.putString(resolver, VOICE_SERVICE, alreadyEmpty ? GOOGLE_ASSISTANT : original);
+            // The default assistant can change while the observer unbinds the service.
+            // Restore the snapshot if the setting is still empty, or keep a replacement already written by the system.
+            if (current == null || current.isEmpty()) {
+                Settings.Secure.putString(resolver, VOICE_SERVICE, fallback);
+                current = Settings.Secure.getString(resolver, VOICE_SERVICE);
+                if (current == null || current.isEmpty()) {
+                    throw new IllegalStateException("系统未能恢复语音助手服务，请立即点「应用设置」恢复。");
+                }
             }
         }
-        if (!googleIsSelected(context)
-                || !isGoogleComponent(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
+        if (!googleIsSelected(context)) {
+            throw new IllegalStateException("默认数字助理已变更，语音助手服务设置已保留。");
+        }
+        if (!isGoogleComponent(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
             throw new IllegalStateException("系统未能恢复 Google 语音助手服务，请点「应用设置」后再试。");
         }
     }
