@@ -1,6 +1,8 @@
-# PowerFix 1.9
+# PowerFix 1.9.1
 
 [下载已签名的 PowerFix APK](https://github.com/hanhuifate/PowerFix/releases/latest)。
+
+v1.9.1 在默认密度和高分辨率下都使用 Gemini 主题图标，并为圆形图标入口使用同一资源。在 Redmi K80 上，重新加载 HyperOS 的应用信息进程后，已确认应用信息页显示新图标。
 
 ## 首次使用
 
