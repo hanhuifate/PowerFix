@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PowerFix</string>
-    <string name="window_cleanup_label">PowerFix 浮窗清理</string>
-    <string name="window_cleanup_description">检测 Google Gemini 助手窗口何时关闭，然后重新绑定助手服务。仅使用窗口标识和类名，不读取窗口内容。</string>
 </resources>

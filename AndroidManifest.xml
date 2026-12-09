@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.operit.powerfix"
-    android:versionCode="9"
-    android:versionName="1.7">
+    android:versionCode="11"
+    android:versionName="1.9">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.DUMP" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -19,7 +21,7 @@
     <application
         android:allowBackup="false"
         android:directBootAware="true"
-        android:icon="@drawable/ic"
+        android:icon="@drawable/powerfix_launcher"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <receiver
@@ -51,17 +53,5 @@
             android:name=".PairingService"
             android:directBootAware="false"
             android:exported="false" />
-        <service
-            android:name=".GeminiWindowService"
-            android:exported="true"
-            android:label="@string/window_cleanup_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/gemini_window_service" />
-        </service>
     </application>
 </manifest>

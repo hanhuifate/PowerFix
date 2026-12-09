@@ -62,6 +62,8 @@ public final class PairingConnectionCtx implements Closeable {
 
     private DataInputStream mInputStream;
     private DataOutputStream mOutputStream;
+    private volatile Socket mSocket;
+    private volatile boolean mCancelled;
     private PairingAuthCtx mPairingAuthCtx;
     private State mState = State.Ready;
 
@@ -128,13 +130,18 @@ public final class PairingConnectionCtx implements Closeable {
             // TODO: Write automated test scripts after removing Conscrypt dependency.
         } else { // role == Role.Client
             socket = new Socket();
+            mSocket = socket;
             try {
+                if (mCancelled) {
+                    throw new IOException("Pairing cancelled");
+                }
                 socket.connect(new java.net.InetSocketAddress(mHost, mPort), 4_000);
             } catch (IOException error) {
                 socket.close();
                 throw error;
             }
         }
+        mSocket = socket;
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(7_000);
 
@@ -270,9 +277,21 @@ public final class PairingConnectionCtx implements Closeable {
         return true;
     }
 
+    public void abort() throws IOException {
+        mCancelled = true;
+        Socket socket = mSocket;
+        if (socket != null) {
+            socket.close();
+        }
+    }
+
     @Override
     public void close() {
         Arrays.fill(mPswd, (byte) 0);
+        try {
+            abort();
+        } catch (IOException ignore) {
+        }
         try {
             if (mInputStream != null) mInputStream.close();
         } catch (IOException ignore) {
@@ -283,6 +302,7 @@ public final class PairingConnectionCtx implements Closeable {
         }
         if (mPairingAuthCtx != null) {
             mPairingAuthCtx.destroy();
+            mPairingAuthCtx = null;
         }
     }
 

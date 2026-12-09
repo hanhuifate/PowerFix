@@ -22,6 +22,7 @@ import android.util.Log;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class PairingService extends Service {
     private static final String REPLY = "com.operit.powerfix.PAIRING_REPLY";
@@ -34,10 +35,17 @@ public final class PairingService extends Service {
     private static final int PAIRING_NOTIFICATION = 40;
     private static final int WORK_NOTIFICATION = 41;
     private static final long REPLY_TTL_MS = 5 * 60_000;
+    private static final long SETUP_TIMEOUT_MS = 75_000;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private boolean running;
+    private WirelessAdbSetup activeSetup;
+    private Future<?> task;
+    private final Runnable timeout = () -> {
+        WirelessAdbSetup.log("deadline", "TIMEOUT");
+        cancelActiveSetup();
+        finishSetup("配对超时，请重新打开系统配对码弹窗。");
+    };
 
     static SharedPreferences state(Context context) {
         return context.getSharedPreferences("powerfix_setup", MODE_PRIVATE);
@@ -86,57 +94,75 @@ public final class PairingService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (running) {
+        if (activeSetup != null) {
+            WirelessAdbSetup.log("start", "SKIP_IN_PROGRESS");
             return START_NOT_STICKY;
         }
         startForeground(WORK_NOTIFICATION, notification(this, "PowerFix", "正在配对并应用设置…")
                 .setOngoing(true).build());
         String code = extractCode(intent);
         if (code == null || !code.matches("[0-9]{6}")) {
+            WirelessAdbSetup.log("validate", "FAILED");
             finishSetup("配对码无效或已过期，请重新打开系统配对码弹窗。");
             return START_NOT_STICKY;
         }
 
-        running = true;
+        WirelessAdbSetup setup = new WirelessAdbSetup();
+        activeSetup = setup;
         int port = intent.getIntExtra(PORT, 0);
         state(this).edit().remove(TOKEN).remove(ISSUED).apply();
         getSystemService(NotificationManager.class).cancel(PAIRING_NOTIFICATION);
         setStatus(this, "正在配对并应用设置…");
-        worker.execute(() -> {
-            String result;
-            try {
-                WirelessAdbSetup.Selection selection = WirelessAdbSetup.authorize(this, code, port);
-                if (selection == WirelessAdbSetup.Selection.ROLE_CONFLICT) {
-                    main.post(() -> finishSetup("系统已经选了其他数字助理，已保留该选择。"));
-                    return;
-                }
+        WirelessAdbSetup.log("start", "OK");
+        main.postDelayed(timeout, SETUP_TIMEOUT_MS);
+        task = worker.submit(() -> runSetup(setup, code, port));
+        return START_NOT_STICKY;
+    }
+
+    private void runSetup(WirelessAdbSetup setup, String code, int port) {
+        String message = "设置未完成。请确认无线调试已开启，用新的配对码重试。";
+        try {
+            WirelessAdbSetup.Selection selection = setup.authorize(this, code, port);
+            setup.checkActive();
+            if (selection == WirelessAdbSetup.Selection.ROLE_CONFLICT) {
+                message = "系统已经选了其他数字助理，已保留该选择。";
+            } else {
                 PowerFixSettings.apply(this);
                 switch (selection) {
                     case GOOGLE:
-                        result = "已将 Google 设为默认数字助理，并应用电源键设置。";
+                        message = "已将 Google 设为默认数字助理，并应用电源键设置。";
                         break;
                     case GOOGLE_NOT_INSTALLED:
-                        result = "Google 助理服务不可用，已按当前默认助理应用设置。";
+                        message = "Google 助理服务不可用，已按当前默认助理应用设置。";
                         break;
                     case ROLE_NOT_CHANGED:
-                        result = "系统未完成 Google 默认助理切换，已应用当前助理设置。";
+                        message = "系统未完成 Google 默认助理切换，已应用当前助理设置。";
                         break;
                     default:
-                        result = "授权成功，已按当前默认助理应用设置。";
-                }
-            } catch (Exception error) {
-                Log.w("PowerFix", "Wireless setup failed: " + error.getClass().getSimpleName());
-                if (PowerFixSettings.hasPermission(this) && PowerFixSettings.wantsGoogle(this)
-                        && !PowerFixSettings.googleIsAvailable(this)) {
-                    result = "PowerFix 已获授权。请先安装或启用 Google 应用，再返回 PowerFix。";
-                } else {
-                    result = "设置未完成。请确认无线调试已开启，用新的配对码重试。";
+                        message = "授权成功，已按当前默认助理应用设置。";
                 }
             }
-            String message = result;
-            main.post(() -> finishSetup(message));
-        });
-        return START_NOT_STICKY;
+            WirelessAdbSetup.log("apply", selection.name());
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            WirelessAdbSetup.log("setup", "CANCELLED");
+        } catch (Exception error) {
+            Log.e(PowerFixSettings.TAG, "[adb-setup] step=setup result=FAILED type="
+                    + error.getClass().getSimpleName());
+            if (PowerFixSettings.hasPermission(this) && PowerFixSettings.wantsGoogle(this)
+                    && !PowerFixSettings.googleIsAvailable(this)) {
+                message = "PowerFix 已获授权。请先安装或启用 Google 应用，再返回 PowerFix。";
+            }
+        } finally {
+            String result = message;
+            main.post(() -> {
+                if (activeSetup == setup) {
+                    activeSetup = null;
+                    task = null;
+                    finishSetup(result);
+                }
+            });
+        }
     }
 
     private String extractCode(Intent intent) {
@@ -161,21 +187,40 @@ public final class PairingService extends Service {
     }
 
     private void finishSetup(String message) {
-        setStatus(this, message);
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.cancel(PAIRING_NOTIFICATION);
-        state(this).edit().remove(TOKEN).remove(ISSUED).apply();
-        if (canNotify(this)) {
-            manager.notify(PAIRING_NOTIFICATION, notification(this, "PowerFix", message)
-                    .setAutoCancel(true).setTimeoutAfter(60_000).build());
+        main.removeCallbacks(timeout);
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            setStatus(this, message);
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            manager.cancel(PAIRING_NOTIFICATION);
+            state(this).edit().remove(TOKEN).remove(ISSUED).apply();
+            if (canNotify(this)) {
+                manager.notify(PAIRING_NOTIFICATION, notification(this, "PowerFix", message)
+                        .setAutoCancel(true).setTimeoutAfter(60_000).build());
+            }
+        } finally {
+            stopSelf();
+            WirelessAdbSetup.log("stop_foreground", "DONE");
         }
-        stopSelf();
+    }
+
+    private void cancelActiveSetup() {
+        if (activeSetup != null) {
+            activeSetup.cancel();
+            activeSetup = null;
+        }
+        if (task != null) {
+            task.cancel(true);
+            task = null;
+        }
     }
 
     @Override
     public void onDestroy() {
+        main.removeCallbacksAndMessages(null);
+        cancelActiveSetup();
         worker.shutdownNow();
+        WirelessAdbSetup.log("destroy", "DONE");
         super.onDestroy();
     }
 

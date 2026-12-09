@@ -27,8 +27,6 @@ public final class BootActivity extends Activity {
     private LinearLayout pairing;
     private LinearLayout hyperOsRepair;
     private TextView repairHint;
-    private Button rebind;
-    private boolean rebinding;
     private EditText code;
     private EditText port;
 
@@ -69,13 +67,8 @@ public final class BootActivity extends Activity {
         hyperOsRepair.setPadding(0, dp(20), 0, 0);
         column.addView(hyperOsRepair);
         addText(hyperOsRepair, "HyperOS 助手修复", 18, 8);
-        addText(hyperOsRepair, "切换应用后唤不出 Gemini 时，在 Google 应用信息里点「省电策略」，选「无限制」。返回后点「重新绑定助手」。", 15, 8);
+        addText(hyperOsRepair, "切换应用后唤不出 Gemini 时，在 Google 应用信息里把「省电策略」设为「无限制」。助理配置丢失时，可点上方「应用设置」恢复。", 15, 8);
         addButton(hyperOsRepair, "打开 Google 应用信息", this::openGoogleAppInfo);
-        rebind = addButton(hyperOsRepair, "重新绑定助手（清会话并恢复）", this::rebindAssistant);
-        if (Build.VERSION.SDK_INT >= 28) {
-            addText(hyperOsRepair, "第二次长按没反应时，可在无障碍设置中开启「PowerFix 浮窗清理」。它会在检测到 Gemini 窗口关闭后重新绑定。", 15, 8);
-            addButton(hyperOsRepair, "打开无障碍设置", this::openAccessibilitySettings);
-        }
         repairHint = addText(hyperOsRepair, "", 15, 8);
         repairHint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         refresh();
@@ -89,10 +82,10 @@ public final class BootActivity extends Activity {
         Context context = getApplicationContext();
         PowerFixSettings.WORKER.execute(() -> {
             try {
-                PowerFixSettings.recoverPendingRebind(context);
+                PowerFixSettings.recoverPendingRebind(context, "trigger=activity_resume");
             } catch (RuntimeException error) {
-                Log.w("PowerFix", "Could not recover the voice assistant service", error);
-                runOnUiThread(() -> PairingService.setStatus(context, "语音助手恢复未完成，请点「重新绑定助手」再试。"));
+                Log.e(PowerFixSettings.TAG, "[reset] trigger=activity_resume step=restore result=FAILED", error);
+                runOnUiThread(() -> PairingService.setStatus(context, "语音助手恢复未完成，请点「应用设置」再试。"));
             }
         });
     }
@@ -117,13 +110,11 @@ public final class BootActivity extends Activity {
         }
         status.setText(message);
         apply.setVisibility(granted && !chooseGoogle ? View.VISIBLE : View.GONE);
-        apply.setEnabled(!rebinding);
         pairing.setVisibility(wirelessSupported && (!granted || chooseGoogle) ? View.VISIBLE : View.GONE);
         boolean googleSelected = PowerFixSettings.googleIsSelected(this);
         hyperOsRepair.setVisibility(PowerFixSettings.isHyperOs()
                 && PowerFixSettings.canChooseDefault(this) && PowerFixSettings.googleIsAvailable(this)
                 ? View.VISIBLE : View.GONE);
-        rebind.setEnabled(granted && googleSelected && !rebinding);
         String hint = !granted ? "先完成上方的授权。" : !googleSelected ? "先在系统中将 Google 设为默认数字助理。" : "";
         repairHint.setText(hint);
         repairHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE);
@@ -137,44 +128,6 @@ public final class BootActivity extends Activity {
         } catch (ActivityNotFoundException | SecurityException error) {
             PairingService.setStatus(this, "请到系统设置的应用管理中打开 Google 的应用信息。");
         }
-    }
-
-    private void openAccessibilitySettings() {
-        try {
-            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        } catch (ActivityNotFoundException | SecurityException error) {
-            PairingService.setStatus(this, "请在系统设置中搜索「无障碍」，开启「PowerFix 浮窗清理」。");
-        }
-    }
-
-    private void rebindAssistant() {
-        if (rebinding) {
-            return;
-        }
-        rebinding = true;
-        PairingService.setStatus(this, "正在重新绑定 Google 助手…");
-        refresh();
-        Context context = getApplicationContext();
-        PowerFixSettings.WORKER.execute(() -> {
-            String message;
-            try {
-                PowerFixSettings.rebindGoogle(context, "manual");
-                message = "助手服务设置已恢复。请长按电源键验证 Gemini。";
-            } catch (IllegalStateException error) {
-                message = error.getMessage();
-            } catch (RuntimeException error) {
-                Log.w("PowerFix", "Could not rebind the Google assistant", error);
-                message = "重新绑定失败，请检查授权后点「应用设置」再试。";
-            }
-            String result = message;
-            runOnUiThread(() -> {
-                rebinding = false;
-                PairingService.setStatus(context, result);
-                if (!isDestroyed()) {
-                    refresh();
-                }
-            });
-        });
     }
 
     private void beginPairing() {
@@ -238,7 +191,9 @@ public final class BootActivity extends Activity {
                 PowerFixSettings.apply(context);
                 message = "设置已应用。请试一次长按电源键。";
             } catch (RuntimeException error) {
-                message = "应用设置失败，请检查权限和手机的系统限制。";
+                Log.e(PowerFixSettings.TAG, "[reset] trigger=apply step=handle result=FAILED", error);
+                message = error instanceof IllegalStateException ? error.getMessage()
+                        : "应用设置失败，请检查权限和手机的系统限制。";
             }
             String result = message;
             runOnUiThread(() -> PairingService.setStatus(context, result));

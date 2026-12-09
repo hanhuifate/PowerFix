@@ -587,13 +587,14 @@ public class AdbConnection implements Closeable {
     @Override
     public void close() throws IOException {
         // Closing the socket will kick the connection thread
-        mSocket.close();
+        abort();
 
         // Wait for the connection thread to die
         mConnectionThread.interrupt();
         try {
-            mConnectionThread.join();
+            mConnectionThread.join(1_000);
         } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
 
         // Destroy keypair
@@ -601,6 +602,10 @@ public class AdbConnection implements Closeable {
             mKeyPair.destroy();
         } catch (DestroyFailedException ignore) {
         }
+    }
+
+    public void abort() throws IOException {
+        mSocket.close();
     }
 
     void sendPacket(byte[] packet) throws IOException {
