@@ -128,6 +128,7 @@ public final class PairingService extends Service {
                 message = "系统已经选了其他数字助理，已保留该选择。";
             } else {
                 PowerFixSettings.apply(this);
+                PollingService.ensureRunning(this, "trigger=pairing action=null");
                 switch (selection) {
                     case GOOGLE:
                         message = "已将 Google 设为默认数字助理，并应用电源键设置。";

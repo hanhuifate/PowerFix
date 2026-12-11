@@ -2,6 +2,7 @@ package com.operit.powerfix;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -18,6 +19,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 public final class BootActivity extends Activity {
@@ -33,6 +35,7 @@ public final class BootActivity extends Activity {
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (preferences, key) -> {
         if ("status".equals(key)) {
             refresh();
+            PollingService.ensureRunning(this, PowerFixSettings.RESUME_SOURCE);
         }
     };
 
@@ -51,6 +54,16 @@ public final class BootActivity extends Activity {
         status = addText(column, "", 16, 16);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         apply = addButton(column, "应用设置", this::applySettings);
+
+        Switch guardian = new Switch(this);
+        guardian.setText("亮屏守护");
+        guardian.setChecked(PollingService.isEnabled(this));
+        guardian.setOnCheckedChangeListener((view, enabled) -> {
+            PollingService.setEnabled(this, enabled);
+            refresh();
+        });
+        column.addView(guardian, new LinearLayout.LayoutParams(-1, -2));
+        addText(column, "亮屏且解锁时每 8 秒检查一次，锁屏后暂停。", 15, 12);
 
         pairing = new LinearLayout(this);
         pairing.setOrientation(LinearLayout.VERTICAL);
@@ -79,13 +92,18 @@ public final class BootActivity extends Activity {
         super.onResume();
         PairingService.state(this).registerOnSharedPreferenceChangeListener(listener);
         refresh();
+        String source = PowerFixSettings.RESUME_SOURCE;
+        Log.i(PowerFixSettings.TAG, "[reset] " + source + " step=begin");
+        PollingService.ensureRunning(this, source);
         Context context = getApplicationContext();
         PowerFixSettings.WORKER.execute(() -> {
             try {
-                PowerFixSettings.recoverPendingRebind(context, "trigger=activity_resume");
+                PowerFixSettings.recoverPendingRebind(context, source);
             } catch (RuntimeException error) {
-                Log.e(PowerFixSettings.TAG, "[reset] trigger=activity_resume step=restore result=FAILED", error);
+                Log.e(PowerFixSettings.TAG, "[reset] " + source + " step=restore result=FAILED", error);
                 runOnUiThread(() -> PairingService.setStatus(context, "语音助手恢复未完成，请点「应用设置」再试。"));
+            } finally {
+                Log.i(PowerFixSettings.TAG, "[reset] " + source + " step=end");
             }
         });
     }
@@ -107,6 +125,10 @@ public final class BootActivity extends Activity {
         String last = PairingService.state(this).getString("status", "");
         if (!last.isEmpty()) {
             message += "\n" + last;
+        }
+        if (PollingService.isEnabled(this) && Build.VERSION.SDK_INT >= 28
+                && getSystemService(ActivityManager.class).isBackgroundRestricted()) {
+            message += "\n系统限制了 PowerFix 在后台运行，亮屏守护可能暂停。";
         }
         status.setText(message);
         apply.setVisibility(granted && !chooseGoogle ? View.VISIBLE : View.GONE);
@@ -191,7 +213,7 @@ public final class BootActivity extends Activity {
                 PowerFixSettings.apply(context);
                 message = "设置已应用。请试一次长按电源键。";
             } catch (RuntimeException error) {
-                Log.e(PowerFixSettings.TAG, "[reset] trigger=apply step=handle result=FAILED", error);
+                Log.e(PowerFixSettings.TAG, "[reset] trigger=apply action=null step=handle result=FAILED", error);
                 message = error instanceof IllegalStateException ? error.getMessage()
                         : "应用设置失败，请检查权限和手机的系统限制。";
             }

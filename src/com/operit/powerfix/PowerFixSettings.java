@@ -3,6 +3,7 @@ package com.operit.powerfix;
 import android.Manifest;
 import android.app.AlarmManager;
 import android.app.ApplicationExitInfo;
+import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.ContentResolver;
@@ -12,15 +13,25 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 final class PowerFixSettings {
     static final String TAG = "PowerFix";
+    static final String RESUME_SOURCE = "trigger=resume action=null";
+    static final String POLL_SOURCE = "trigger=poll action=null";
+    private static final String APPLY_SOURCE = "trigger=apply action=null";
     static final String GOOGLE_PACKAGE = "com.google.android.googlequicksearchbox";
     private static final String GOOGLE_ASSISTANT =
             GOOGLE_PACKAGE + "/com.google.android.voiceinteraction.GsaVoiceInteractionService";
@@ -124,10 +135,54 @@ final class PowerFixSettings {
             throw new IllegalStateException("正在恢复助理设置，请稍等几秒。");
         }
         ContentResolver resolver = context.getContentResolver();
-        ensurePowerButton(resolver, "trigger=apply");
-        recoverPendingRebind(context, "trigger=apply");
+        ensurePowerButton(resolver, APPLY_SOURCE);
+        recoverPendingRebind(context, APPLY_SOURCE);
         String current = Settings.Secure.getString(resolver, VOICE_SERVICE);
-        writeTarget(resolver, current, resolveTargetService(context), "trigger=apply");
+        writeTarget(resolver, current, resolveTargetService(context), APPLY_SOURCE);
+    }
+
+    static void poll(Context context, boolean heartbeat) {
+        ContentResolver resolver = context.getContentResolver();
+        try {
+            if (isEmpty(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
+                repairEmptyVoiceService(context, resolver);
+            }
+        } catch (RuntimeException error) {
+            Log.e(TAG, "[reset] " + POLL_SOURCE + " step=fix result=FAILED", error);
+        }
+        try {
+            String value = Settings.Global.getString(resolver, POWER_BUTTON);
+            if (!"5".equals(value)) {
+                ensurePowerButton(resolver, POLL_SOURCE);
+            }
+        } catch (RuntimeException error) {
+            Log.e(TAG, "[reset] " + POLL_SOURCE + " step=power_button result=FAILED", error);
+        }
+        if (heartbeat) {
+            Log.d(TAG, "[reset] " + POLL_SOURCE + " step=verify result=CHECKED");
+        }
+    }
+
+    private static void repairEmptyVoiceService(Context context, ContentResolver resolver) {
+        // Polling is in its own process. A confirmed v1.9 rebind may temporarily own the blank value.
+        FileLock lock = tryVoiceLock(context, POLL_SOURCE);
+        if (lock == null) {
+            return;
+        }
+        try {
+            String current = Settings.Secure.getString(resolver, VOICE_SERVICE);
+            if (!isEmpty(current)) {
+                return;
+            }
+            String target = resolveTargetService(context);
+            if (!Settings.Secure.putString(resolver, VOICE_SERVICE, target)
+                    || !target.equals(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
+                throw new IllegalStateException("系统没有保留语音助手服务设置。");
+            }
+            log(POLL_SOURCE, "fix", current, target, "FIXED");
+        } finally {
+            releaseVoiceLock(lock, POLL_SOURCE);
+        }
     }
 
     private static String resolveTargetService(Context context) {
@@ -143,12 +198,16 @@ final class PowerFixSettings {
     }
 
     private static void ensurePowerButton(ContentResolver resolver, String source) {
-        if (Settings.Global.getInt(resolver, POWER_BUTTON, -1) != 5
-                && (!Settings.Global.putInt(resolver, POWER_BUTTON, 5)
-                || Settings.Global.getInt(resolver, POWER_BUTTON, -1) != 5)) {
+        String original = Settings.Global.getString(resolver, POWER_BUTTON);
+        if ("5".equals(original)) {
+            log(source, "power_button", original, "5", "OK");
+            return;
+        }
+        if (!Settings.Global.putString(resolver, POWER_BUTTON, "5")
+                || !"5".equals(Settings.Global.getString(resolver, POWER_BUTTON))) {
             throw new IllegalStateException("系统没有保留长按电源键设置。");
         }
-        Log.i(TAG, "[reset] " + source + " step=power_button value=5 result=OK");
+        log(source, "power_button", original, "5", "FIXED");
     }
 
     private static void writeTarget(ContentResolver resolver, String original, String target, String source) {
@@ -165,15 +224,26 @@ final class PowerFixSettings {
         return isComponent(currentAssistant) ? currentAssistant : fallback;
     }
 
-    // Returns true when the delayed restore owns completion of the broadcast.
-    static synchronized boolean onSystemEvent(Context context, String action, Runnable finish) {
-        String source = "action=" + action;
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(action) && !"android.intent.action.QUICKBOOT_POWERON".equals(action)
-                && !Intent.ACTION_USER_UNLOCKED.equals(action) && !Intent.ACTION_USER_PRESENT.equals(action)
-                && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
-            log(source, "begin", null, null, "IGNORED");
-            return false;
+    static boolean isMaintenanceAction(String action) {
+        return Intent.ACTION_BOOT_COMPLETED.equals(action) || "android.intent.action.QUICKBOOT_POWERON".equals(action)
+                || Intent.ACTION_USER_UNLOCKED.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
+    }
+
+    static String broadcastSource(String action) {
+        String trigger;
+        if (Intent.ACTION_USER_PRESENT.equals(action) || Intent.ACTION_USER_UNLOCKED.equals(action)) {
+            trigger = "unlock";
+        } else if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            trigger = "install";
+        } else {
+            trigger = isMaintenanceAction(action) ? "boot" : "broadcast";
         }
+        return "trigger=" + trigger + " action=" + action;
+    }
+
+    // Returns true when the delayed restore owns completion of the broadcast.
+    static synchronized boolean onSystemEvent(Context context, String source, Runnable finish) {
         log(source, "begin", null, null, "OK");
         if (!hasPermission(context)) {
             log(source, "permission", null, null, "SKIP_NO_PERMISSION");
@@ -199,6 +269,8 @@ final class PowerFixSettings {
         log(source, "verify", original, target, "OK_ALREADY_SET");
         if (recovered || Build.VERSION.SDK_INT < 30 || !isHyperOs() || !canChooseDefault(context) || !isGoogleComponent(target)
                 || !googleIsSelected(context) || !googleIsAvailable(context)
+                || !context.getSystemService(PowerManager.class).isInteractive()
+                || context.getSystemService(KeyguardManager.class).isKeyguardLocked()
                 || SystemClock.elapsedRealtime() - lastSystemRebind < SYSTEM_REBIND_INTERVAL_MS) {
             return false;
         }
@@ -208,28 +280,34 @@ final class PowerFixSettings {
             return false;
         }
 
-        SharedPreferences backup = recoveryState(context);
-        String exitId = exit.getPid() + ":" + exit.getTimestamp();
-        if (exitId.equals(backup.getString(HANDLED_EXIT, null))) {
-            log(source, "reset", original, target, "SKIP_EXIT_ALREADY_HANDLED");
+        FileLock voiceLock = tryVoiceLock(context, source);
+        if (voiceLock == null) {
             return false;
         }
-        if (!backup.edit().putString(PENDING_REBIND, original).putString(HANDLED_EXIT, exitId).commit()) {
-            throw new IllegalStateException("无法备份语音助手服务，已取消重新绑定。");
-        }
-        log(source, "backup", original, original, "OK");
         boolean handedOff = false;
-        rebindInProgress = true;
         try {
+            if (!context.getSystemService(PowerManager.class).isInteractive()
+                    || context.getSystemService(KeyguardManager.class).isKeyguardLocked()
+                    || !googleIsSelected(context) || !original.equals(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
+                log(source, "reset", original, null, "SKIP_CHANGED");
+                return false;
+            }
+            SharedPreferences backup = recoveryState(context);
+            String exitId = exit.getPid() + ":" + exit.getTimestamp();
+            if (exitId.equals(backup.getString(HANDLED_EXIT, null))) {
+                log(source, "reset", original, target, "SKIP_EXIT_ALREADY_HANDLED");
+                return false;
+            }
+            if (!backup.edit().putString(PENDING_REBIND, original).putString(HANDLED_EXIT, exitId).commit()) {
+                throw new IllegalStateException("无法备份语音助手服务，已取消重新绑定。");
+            }
+            log(source, "backup", original, original, "OK");
+            rebindInProgress = true;
             AlarmManager alarms = context.getSystemService(AlarmManager.class);
             PendingIntent recovery = recoveryIntent(context, PendingIntent.FLAG_UPDATE_CURRENT);
             // Keep a one-shot recovery if the process exits before the scheduled restore.
             alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
                     SystemClock.elapsedRealtime() + RECOVERY_DELAY_MS, recovery);
-            if (!googleIsSelected(context) || !original.equals(Settings.Secure.getString(resolver, VOICE_SERVICE))) {
-                log(source, "reset", original, null, "SKIP_CHANGED");
-                return false;
-            }
             if (!Settings.Secure.putString(resolver, VOICE_SERVICE, "")) {
                 throw new IllegalStateException("系统未能解除 Google 语音助手服务绑定。");
             }
@@ -240,6 +318,7 @@ final class PowerFixSettings {
                 } catch (RuntimeException error) {
                     Log.e(TAG, "[reset] " + source + " step=restore result=FAILED", error);
                 } finally {
+                    releaseVoiceLock(voiceLock, source);
                     finish.run();
                 }
             }, SERVICE_SWITCH_DELAY_MS, TimeUnit.MILLISECONDS);
@@ -247,7 +326,13 @@ final class PowerFixSettings {
             return true;
         } finally {
             if (!handedOff) {
-                finishRebind(context, original, source);
+                try {
+                    if (rebindInProgress) {
+                        finishRebind(context, original, source);
+                    }
+                } finally {
+                    releaseVoiceLock(voiceLock, source);
+                }
             }
         }
     }
@@ -345,6 +430,36 @@ final class PowerFixSettings {
     private static PendingIntent recoveryIntent(Context context, int flags) {
         return PendingIntent.getBroadcast(context, 0, new Intent(context, RebindRecoveryReceiver.class),
                 flags | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static FileLock tryVoiceLock(Context context, String source) {
+        File path = new File(context.createDeviceProtectedStorageContext().getFilesDir(), "voice_service.lock");
+        try {
+            FileChannel channel = new RandomAccessFile(path, "rw").getChannel();
+            boolean retained = false;
+            try {
+                FileLock lock = channel.tryLock();
+                retained = lock != null;
+                return lock;
+            } finally {
+                if (!retained) {
+                    channel.close();
+                }
+            }
+        } catch (OverlappingFileLockException error) {
+            return null;
+        } catch (IOException error) {
+            Log.e(TAG, "[reset] " + source + " step=voice_lock result=FAILED", error);
+            return null;
+        }
+    }
+
+    private static void releaseVoiceLock(FileLock lock, String source) {
+        try {
+            lock.channel().close();
+        } catch (IOException error) {
+            Log.e(TAG, "[reset] " + source + " step=voice_unlock result=FAILED", error);
+        }
     }
 
     private PowerFixSettings() { }

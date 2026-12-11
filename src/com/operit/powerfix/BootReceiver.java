@@ -9,9 +9,12 @@ public final class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         String action = intent.getAction();
-        String source = "action=" + action;
+        String source = PowerFixSettings.broadcastSource(action);
         Log.i(PowerFixSettings.TAG, "[reset] " + source + " component=" + intent.getComponent()
                 + " step=on_receive");
+        if (!PowerFixSettings.isMaintenanceAction(action)) {
+            return;
+        }
         PendingResult pending = goAsync();
         Runnable finish = () -> {
             Log.i(PowerFixSettings.TAG, "[reset] " + source + " step=end");
@@ -21,7 +24,8 @@ public final class BootReceiver extends BroadcastReceiver {
             PowerFixSettings.WORKER.execute(() -> {
                 boolean delayed = false;
                 try {
-                    delayed = PowerFixSettings.onSystemEvent(context, action, finish);
+                    PollingService.ensureRunning(context, source);
+                    delayed = PowerFixSettings.onSystemEvent(context, source, finish);
                 } catch (RuntimeException error) {
                     Log.e(PowerFixSettings.TAG, "[reset] " + source + " step=handle result=FAILED", error);
                 } finally {
