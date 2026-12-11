@@ -1,6 +1,5 @@
 package com.operit.powerfix;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
@@ -23,7 +22,8 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 public final class BootActivity extends Activity {
-    private static final int ASK_NOTIFICATIONS = 7;
+    private final SettingsObserver observer = new SettingsObserver(this);
+    private PairingSetup pairingSetup;
     private TextView status;
     private Button apply;
     private LinearLayout pairing;
@@ -35,13 +35,13 @@ public final class BootActivity extends Activity {
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (preferences, key) -> {
         if ("status".equals(key)) {
             refresh();
-            PollingService.ensureRunning(this, PowerFixSettings.RESUME_SOURCE);
         }
     };
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        pairingSetup = new PairingSetup(this);
         ScrollView scroll = new ScrollView(this);
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -56,21 +56,43 @@ public final class BootActivity extends Activity {
         apply = addButton(column, "应用设置", this::applySettings);
 
         Switch guardian = new Switch(this);
-        guardian.setText("亮屏守护");
-        guardian.setChecked(PollingService.isEnabled(this));
+        guardian.setText("自动修复");
+        guardian.setChecked(Maintenance.isEnabled(this));
         guardian.setOnCheckedChangeListener((view, enabled) -> {
-            PollingService.setEnabled(this, enabled);
+            Maintenance.setEnabled(this, enabled);
+            observer.update();
+            if (enabled) {
+                checkSettingsOnResume();
+            }
             refresh();
         });
         column.addView(guardian, new LinearLayout.LayoutParams(-1, -2));
-        addText(column, "亮屏且解锁时每 8 秒检查一次，锁屏后暂停。", 15, 12);
+        addText(column, "开机时检查设置，并约每 15 分钟补查一次。", 15, 12);
+        if (PowerFixSettings.isHyperOs()) {
+            addButton(column, "打开后台自启动设置", this::openBackgroundAutostartSettings);
+        }
+
+        LinearLayout advanced = new LinearLayout(this);
+        advanced.setOrientation(LinearLayout.VERTICAL);
+        advanced.setVisibility(View.GONE);
+        Button advancedButton = new Button(this);
+        advancedButton.setText("进阶选项");
+        advancedButton.setOnClickListener(view -> {
+            boolean expanded = advanced.getVisibility() == View.VISIBLE;
+            advanced.setVisibility(expanded ? View.GONE : View.VISIBLE);
+            advancedButton.setText(expanded ? "进阶选项" : "收起进阶选项");
+        });
+        column.addView(advancedButton, new LinearLayout.LayoutParams(-1, -2));
+        column.addView(advanced);
+        addText(advanced, "开启「PowerFix 助手修复」后，亮屏解锁时按设置变化触发检查，减少高频轮询开销，"
+                + "支持毫秒级修复异常设置。息屏暂停监听。", 15, 12);
+        addButton(advanced, "打开无障碍设置", this::openAccessibilitySettings);
 
         pairing = new LinearLayout(this);
         pairing.setOrientation(LinearLayout.VERTICAL);
         column.addView(pairing);
-        addButton(pairing, "打开无线调试设置", this::beginPairing);
-        addText(pairing, "在系统里打开无线调试，点「使用配对码配对设备」。保持配对码弹窗打开，在 PowerFix 通知里填入六位码。", 15, 12);
-        addText(pairing, "通知无法输入时，可用分屏在这里填写。", 15, 4);
+        addButton(pairing, "打开无线调试设置", this::openPairingSettings);
+        addText(pairing, "将系统设置与 PowerFix 分屏。打开无线调试的「使用配对码配对设备」，保持弹窗打开，在这里填写六位码。", 15, 12);
         code = addNumberField(pairing, "六位配对码", 6);
         port = addNumberField(pairing, "配对端口（自动发现失败时填写）", 5);
         addButton(pairing, "授权并应用", this::submitCode);
@@ -88,20 +110,31 @@ public final class BootActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        PairingSetup.state(this).registerOnSharedPreferenceChangeListener(listener);
+        refresh();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
-        PairingService.state(this).registerOnSharedPreferenceChangeListener(listener);
-        refresh();
+        observer.update();
+        checkSettingsOnResume();
+    }
+
+    private void checkSettingsOnResume() {
         String source = PowerFixSettings.RESUME_SOURCE;
-        Log.i(PowerFixSettings.TAG, "[reset] " + source + " step=begin");
-        PollingService.ensureRunning(this, source);
         Context context = getApplicationContext();
         PowerFixSettings.WORKER.execute(() -> {
             try {
-                PowerFixSettings.recoverPendingRebind(context, source);
+                Maintenance.updateAlarm(context);
+                if (Maintenance.isEnabled(context)) {
+                    PowerFixSettings.onSystemEvent(context, source);
+                }
             } catch (RuntimeException error) {
                 Log.e(PowerFixSettings.TAG, "[reset] " + source + " step=restore result=FAILED", error);
-                runOnUiThread(() -> PairingService.setStatus(context, "语音助手恢复未完成，请点「应用设置」再试。"));
+                runOnUiThread(() -> PairingSetup.setStatus(context, "语音助手恢复未完成，请点「应用设置」再试。"));
             } finally {
                 Log.i(PowerFixSettings.TAG, "[reset] " + source + " step=end");
             }
@@ -110,8 +143,15 @@ public final class BootActivity extends Activity {
 
     @Override
     protected void onPause() {
-        PairingService.state(this).unregisterOnSharedPreferenceChangeListener(listener);
+        observer.stop();
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        PairingSetup.state(this).unregisterOnSharedPreferenceChangeListener(listener);
+        pairingSetup.cancel("配对已停止，请重新输入系统显示的配对码。");
+        super.onStop();
     }
 
     private void refresh() {
@@ -122,13 +162,13 @@ public final class BootActivity extends Activity {
         String message = granted ? chooseGoogle ? "已获得写入权限。配对后可自动选 Google。" : "已获得系统设置写入权限。"
                 : wirelessSupported ? "首次使用需要在手机上配对并授权。"
                 : "此版本的系统需要通过 ADB 授权，手机内配对支持 Android 11 及以上。";
-        String last = PairingService.state(this).getString("status", "");
+        String last = PairingSetup.state(this).getString("status", "");
         if (!last.isEmpty()) {
             message += "\n" + last;
         }
-        if (PollingService.isEnabled(this) && Build.VERSION.SDK_INT >= 28
+        if (Maintenance.isEnabled(this) && Build.VERSION.SDK_INT >= 28
                 && getSystemService(ActivityManager.class).isBackgroundRestricted()) {
-            message += "\n系统限制了 PowerFix 在后台运行，亮屏守护可能暂停。";
+            message += "\n系统限制了 PowerFix 在后台运行，自动检查可能延迟。";
         }
         status.setText(message);
         apply.setVisibility(granted && !chooseGoogle ? View.VISIBLE : View.GONE);
@@ -148,35 +188,35 @@ public final class BootActivity extends Activity {
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException | SecurityException error) {
-            PairingService.setStatus(this, "请到系统设置的应用管理中打开 Google 的应用信息。");
+            PairingSetup.setStatus(this, "请到系统设置的应用管理中打开 Google 的应用信息。");
         }
     }
 
-    private void beginPairing() {
-        if (Build.VERSION.SDK_INT >= 33 && !PairingService.canNotify(this)
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFICATIONS);
+    private void openAccessibilitySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (ActivityNotFoundException | SecurityException error) {
+            PairingSetup.setStatus(this, "请在系统设置中搜索「无障碍」。");
+        }
+    }
+
+    private void openBackgroundAutostartSettings() {
+        try {
+            startActivity(new Intent("miui.intent.action.OP_AUTO_START")
+                    .setPackage("com.miui.securitycenter"));
             return;
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            // Some HyperOS versions expose autostart in application details instead.
         }
-        openPairingSettings();
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == ASK_NOTIFICATIONS) {
-            openPairingSettings();
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null)));
+        } catch (ActivityNotFoundException | SecurityException error) {
+            PairingSetup.setStatus(this, "请在系统设置中搜索「后台自启动」。");
         }
     }
 
     private void openPairingSettings() {
-        if (PairingService.canNotify(this)) {
-            PairingService.showPairingReply(this);
-            PairingService.setStatus(this, "配对通知已准备。请在系统里打开六位配对码弹窗。");
-        } else {
-            PairingService.setStatus(this, "通知未开启，配对时请用分屏填写六位配对码。");
-        }
         for (String action : new String[]{"android.settings.WIRELESS_DEBUGGING_SETTINGS",
                 Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, Settings.ACTION_DEVICE_INFO_SETTINGS}) {
             try {
@@ -186,7 +226,7 @@ public final class BootActivity extends Activity {
                 // ROMs can expose a different subset of Settings entry points.
             }
         }
-        PairingService.setStatus(this, "请在系统设置中搜索「无线调试」。");
+        PairingSetup.setStatus(this, "请在系统设置中搜索「无线调试」。");
     }
 
     private void submitCode() {
@@ -202,7 +242,7 @@ public final class BootActivity extends Activity {
             return;
         }
         code.getText().clear();
-        PairingService.startManual(this, input, pairingPort);
+        pairingSetup.start(input, pairingPort);
     }
 
     private void applySettings() {
@@ -218,7 +258,7 @@ public final class BootActivity extends Activity {
                         : "应用设置失败，请检查权限和手机的系统限制。";
             }
             String result = message;
-            runOnUiThread(() -> PairingService.setStatus(context, result));
+            runOnUiThread(() -> PairingSetup.setStatus(context, result));
         });
     }
 

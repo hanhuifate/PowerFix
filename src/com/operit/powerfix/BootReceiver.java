@@ -3,6 +3,7 @@ package com.operit.powerfix;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.SystemClock;
 import android.util.Log;
 
 public final class BootReceiver extends BroadcastReceiver {
@@ -16,27 +17,33 @@ public final class BootReceiver extends BroadcastReceiver {
             return;
         }
         PendingResult pending = goAsync();
-        Runnable finish = () -> {
-            Log.i(PowerFixSettings.TAG, "[reset] " + source + " step=end");
-            pending.finish();
-        };
+        long startedAt = SystemClock.elapsedRealtime();
         try {
             PowerFixSettings.WORKER.execute(() -> {
-                boolean delayed = false;
                 try {
-                    PollingService.ensureRunning(context, source);
-                    delayed = PowerFixSettings.onSystemEvent(context, source, finish);
+                    if (Maintenance.isEnabled(context)) {
+                        PowerFixSettings.onSystemEvent(context, source);
+                    }
                 } catch (RuntimeException error) {
                     Log.e(PowerFixSettings.TAG, "[reset] " + source + " step=handle result=FAILED", error);
                 } finally {
-                    if (!delayed) {
-                        finish.run();
+                    try {
+                        if (PowerFixSettings.isBootAction(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                                || !PowerFixSettings.hasPermission(context)) {
+                            Maintenance.updateAlarm(context);
+                        }
+                    } catch (RuntimeException error) {
+                        Log.e(PowerFixSettings.TAG, "[reset] " + source + " step=schedule result=FAILED", error);
+                    } finally {
+                        Log.i(PowerFixSettings.TAG, "[reset] " + source + " step=end elapsed_ms="
+                                + (SystemClock.elapsedRealtime() - startedAt));
+                        pending.finish();
                     }
                 }
             });
         } catch (RuntimeException error) {
             Log.e(PowerFixSettings.TAG, "[reset] " + source + " step=enqueue result=FAILED", error);
-            finish.run();
+            pending.finish();
         }
     }
 }

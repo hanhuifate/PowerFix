@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PowerFix</string>
+    <string name="assistant_service_name">PowerFix 助手修复</string>
+    <string name="assistant_service_description">检查默认数字助理的语音服务和长按电源键设置，发现异常时自动修复。无需读取屏幕内容或操作手机界面。</string>
 </resources>
