@@ -1,6 +1,6 @@
 package com.operit.powerfix;
 
-/** Only used on the K80 build family where these HyperOS operations were checked. */
+/** Only interpret recognized HyperOS app-op replies. Other formats remain unknown. */
 final class WakePermissionRules {
     static final String COMMAND =
             "cmd appops get --user 0 com.google.android.googlequicksearchbox 10020; "

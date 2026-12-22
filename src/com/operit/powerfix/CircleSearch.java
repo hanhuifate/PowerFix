@@ -29,29 +29,16 @@ public final class CircleSearch {
         return result.toString().trim();
     }
 
-    private static String touchPanel() throws Exception {
-        String path = null;
-        boolean panel = false, x = false;
-        for (String line : read("/system/bin/getevent","-lp").split("\n")) {
-            if (line.startsWith("add device ")) {
-                path = line.substring(line.lastIndexOf(' ')+1);
-                panel = x = false;
-            } else if (line.equals("name:     \"focaltech_ts\"") || line.matches("name:\\s+\"focaltech_ts\"")) {
-                panel = true;
-            } else if (panel && line.contains("ABS_MT_POSITION_X") && line.contains("min 0, max 143999,")) {
-                x = true;
-            } else if (panel && x && line.contains("ABS_MT_POSITION_Y") && line.contains("min 0, max 319999,")
-                    && path != null && path.matches("/dev/input/event[0-9]+")) return path;
-        }
-        throw new IllegalStateException("panel");
-    }
-
     private static boolean allowed() throws Exception {
         if (!GOOGLE.equals(read("/system/bin/settings","--user","0","get","secure","voice_interaction_service"))) return false;
         String policy = read("/system/bin/dumpsys","window","policy");
-        if (!policy.contains("mCurrentUserId=0\n") || !policy.contains("showing=false")
-                || !policy.contains("inputRestricted=false") || !policy.contains("interactiveState=INTERACTIVE_STATE_AWAKE")) return false;
-        return true;
+        if (policy.contains("inputRestricted=true") || policy.contains("showing=true")) return false;
+        if (!policy.contains("mCurrentUserId=0\n")
+                && !"0".equals(read("/system/bin/am","get-current-user"))) return false;
+        if (policy.contains("interactiveState=")) {
+            return policy.contains("interactiveState=INTERACTIVE_STATE_AWAKE");
+        }
+        return read("/system/bin/dumpsys","power").contains("mWakefulness=Awake\n");
     }
 
     private static final class Display {
@@ -77,28 +64,49 @@ public final class CircleSearch {
         }
     }
 
-    private static boolean invoke() throws Exception {
-        IBinder binder=(IBinder)Class.forName("android.os.ServiceManager")
-                .getMethod("getService",String.class).invoke(null,"voiceinteraction");
-        Class<?> api=Class.forName("com.android.internal.app.IVoiceInteractionManagerService");
-        Object service=Class.forName(api.getName()+"$Stub").getMethod("asInterface",IBinder.class).invoke(null,binder);
-        Method show=api.getMethod("showSessionFromSession",IBinder.class,Bundle.class,int.class,String.class);
-        Bundle b=new Bundle();
-        b.putLong("invocation_time_ms",SystemClock.elapsedRealtime());
-        b.putInt("omni.entry_point",1);
-        return Boolean.TRUE.equals(show.invoke(service,null,b,7,"PowerFix"));
+    private static final class Voice {
+        private final Object service;
+        private final Method show;
+
+        Voice() throws Exception {
+            IBinder binder=(IBinder)Class.forName("android.os.ServiceManager")
+                    .getMethod("getService",String.class).invoke(null,"voiceinteraction");
+            if (binder == null) throw new IllegalStateException("voiceinteraction unavailable");
+            Class<?> api=Class.forName("com.android.internal.app.IVoiceInteractionManagerService");
+            service=Class.forName(api.getName()+"$Stub").getMethod("asInterface",IBinder.class).invoke(null,binder);
+            Method method;
+            try {
+                method=api.getMethod("showSessionFromSession",IBinder.class,Bundle.class,int.class,String.class);
+            } catch (NoSuchMethodException olderPlatform) {
+                method=api.getMethod("showSessionFromSession",IBinder.class,Bundle.class,int.class);
+            }
+            show=method;
+        }
+
+        boolean invoke() throws Exception {
+            Bundle b=new Bundle();
+            b.putLong("invocation_time_ms",SystemClock.elapsedRealtime());
+            b.putInt("omni.entry_point",1);
+            Object result=show.getParameterTypes().length==4
+                    ? show.invoke(service,null,b,7,"PowerFix") : show.invoke(service,null,b,7);
+            return Boolean.TRUE.equals(result);
+        }
     }
 
     public static void main(String[] args) throws Exception {
-        if (android.os.Process.myUid()!=2000 || !"zorn".equals(Build.DEVICE) || Build.VERSION.SDK_INT!=37) return;
-        try (FileInputStream in=new FileInputStream(touchPanel())) {
+        if (android.os.Process.myUid()!=2000 || Build.VERSION.SDK_INT<30) return;
+        TouchPanel panel=TouchPanel.find(read("/system/bin/getevent","-lp"));
+        if (panel==null) { Log.w(TAG,"no unique compatible touchscreen"); return; }
+        try (FileInputStream in=new FileInputStream(panel.path)) {
             StructPollfd p=new StructPollfd();
             p.fd=in.getFD();
             p.events=(short)OsConstants.POLLIN;
             StructPollfd[] fds={p};
             Display display=new Display();
-            EdgeHold hold=new EdgeHold(EdgeHold.duration(args));
-            byte[] data=new byte[24*32];
+            Voice voice=new Voice();
+            EdgeHold hold=new EdgeHold(EdgeHold.duration(args),panel);
+            int eventSize=android.os.Process.is64Bit() ? 24 : 16;
+            byte[] data=new byte[eventSize*32];
             ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.nativeOrder());
             Log.i(TAG,"ready hold_ms="+hold.holdMs);
             final int parent=Os.getppid();
@@ -122,17 +130,17 @@ public final class CircleSearch {
                         hold.cancel();
                         checked=false;
                         if (!ready || SystemClock.uptimeMillis()-deadline>350) continue;
-                        Log.i(TAG,invoke() ? "requested" : "unavailable");
+                        Log.i(TAG,voice.invoke() ? "requested" : "unavailable");
                     } catch (Exception e) { hold.cancel(); checked=false; Log.w(TAG,"unavailable "+e.getClass().getSimpleName()); }
                     continue;
                 }
                 if ((p.revents & OsConstants.POLLIN)==0) break;
                 int count=in.read(data);
-                if (count<=0 || count%24!=0) break;
+                if (count<=0 || count%eventSize!=0) break;
                 long now=SystemClock.uptimeMillis();
-                for (int i=0; i<count; i+=24) {
+                for (int i=0; i<count; i+=eventSize) {
                     boolean pending=hold.deadline()!=0;
-                    hold.event(b.getShort(i+16),b.getShort(i+18),b.getInt(i+20),now);
+                    hold.event(b.getShort(i+eventSize-8),b.getShort(i+eventSize-6),b.getInt(i+eventSize-4),now);
                     // Only query WindowManager on a new edge candidate, never on every move.
                     if (!pending && hold.deadline()!=0) {
                         try {

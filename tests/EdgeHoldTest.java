@@ -5,7 +5,7 @@ public final class EdgeHoldTest {
         return down(x,y,EdgeHold.STANDARD);
     }
     private static EdgeHold down(int x,int y,int delay) {
-        EdgeHold h=new EdgeHold(delay);
+        EdgeHold h=new EdgeHold(delay,0,0,144000,320000);
         h.event(3,57,10,0);
         h.event(3,53,x,0); h.event(3,54,y,0); h.event(0,0,0,0);
         return h;

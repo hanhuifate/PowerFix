@@ -1,12 +1,12 @@
-# PowerFix 3.6.2
+# PowerFix 3.6.3
 
-让 Android 长按电源键唤起默认数字助理。在支持的 HyperOS 设备上，还可以把「小爱同学」转给 Gemini。Redmi K80 用户可以长按屏幕底边打开 Google 即圈即搜，横条隐藏时也能用。想让 Gemini 读屏和操作应用时，再配置手机 MCP。
+让 Android 长按电源键唤起默认数字助理。在支持的 HyperOS 设备上，还可以把「小爱同学」转给 Gemini。兼容设备可以长按屏幕底边打开 Google 即圈即搜，横条隐藏时也能用。想让 Gemini 读屏和操作应用时，再配置手机 MCP。
 
-**[下载稳定版 v3.6.2 APK](https://github.com/hanhuifate/PowerFix/releases/download/v3.6.2/PowerFix-v3.6.2.apk)** · [使用指南](docs/usage.md) · [手机 MCP 配置](phone-bridge/README.md) · [v3.6.2 变化](docs/release-v3.6.2.md) · [最新稳定版](https://github.com/hanhuifate/PowerFix/releases/latest)
+**[下载稳定版 v3.6.3 APK](https://github.com/hanhuifate/PowerFix/releases/download/v3.6.3/PowerFix-v3.6.3.apk)** · [使用指南](docs/usage.md) · [手机 MCP 配置](phone-bridge/README.md) · [v3.6.3 变化](docs/release-v3.6.3.md) · [最新稳定版](https://github.com/hanhuifate/PowerFix/releases/latest)
 
 ## 长按底边即圈即搜
 
-Redmi K80（`zorn`，Android 17）支持竖屏和左右横屏长按圈搜。**默认关闭**，不用显示底部横条。
+v3.6.3 在 Android 11 及以上版本开放入口，根据触控屏上报的坐标范围计算底边位置。竖屏和左右横屏共用同一开关。设备和 Google 应用仍需支持原生圈搜。**默认关闭**，不用显示底部横条。
 
 1. 在手机主用户下把 **Google** 设为默认数字助理，开启「使用屏幕和应用数据」。准备好可信 Wi-Fi 和本机无线调试配对。
 2. 打开 **PowerFix → 助手唤醒 → 长按底边即圈即搜**。打开开关后会出现「长按时长」，选好档位再点 **应用设置**。首次使用按提示完成配对，显示「即圈即搜运行中」后可关闭无线调试。
@@ -42,9 +42,9 @@ Redmi K80（`zorn`，Android 17）支持竖屏和左右横屏长按圈搜。**�
 
 ## 第一次设置唤醒
 
-1. 安装 APK，打开 PowerFix。小米、Redmi 用户先**关闭「长按电源键唤醒小爱」**，避免抢占长按动作。想用小爱转接，请保留小爱的「语音唤醒」。
+1. 安装 APK，打开 PowerFix。如果系统提供小爱快捷方式，请先**关闭「长按电源键唤醒小爱」**，避免抢占长按动作。想用小爱转接，请保留小爱的「语音唤醒」。
 2. 点「应用设置」。如需授权，Android 11 及以上连上可信 Wi-Fi，允许配对通知，在无线调试页点「使用配对码配对设备」。保持弹窗打开，下拉展开 PowerFix 通知，输入六位码并发送。完成后自动应用，可关闭无线调试。
-3. 先在亮屏解锁时长按电源键。确认能唤起后，再按需配置[息屏唤醒](docs/usage.md#息屏唤醒)或[小爱语音转接](docs/usage.md#用小爱同学唤起-gemini)。息屏补救针对 Redmi K80（zorn、Android 17），其他机型请以应用提供的选项为准。
+3. 先在亮屏解锁时长按电源键。确认能唤起后，再按需配置[息屏唤醒](docs/usage.md#息屏唤醒)或[小爱语音转接](docs/usage.md#用小爱同学唤起-gemini)。息屏补救仅在 HyperOS 上提供，能否触发取决于系统事件和锁屏权限。
 
 小爱转接和即圈即搜共用的辅助进程在重启后需要重新启动。「重启后自动恢复转接」会在首次解锁并接入可信 Wi-Fi 后尝试临时开启无线调试。手机 MCP 的「重启解锁后恢复」单独配置，使用固定域名，普通屏幕操作无需 ADB。[配对、电脑授权与重启排障](docs/usage.md#首次使用)
 
@@ -61,7 +61,7 @@ Redmi K80（`zorn`，Android 17）支持竖屏和左右横屏长按圈搜。**�
 
 ## 安装与更新
 
-下载发布页里的 `PowerFix-v3.6.2.apk` 即可，同签名直接覆盖。已有用户可在「扩展功能 → 检查更新」查询 GitHub 稳定版。系统安装确认由本人完成。升级后若旧连接仍按原权限运行，先断开再核对范围并重新确认。[更新与签名说明](docs/usage.md#检查更新)
+下载发布页里的 `PowerFix-v3.6.3.apk` 即可，同签名直接覆盖。已有用户可在「扩展功能 → 检查更新」查询 GitHub 稳定版。系统安装确认由本人完成。升级后若旧连接仍按原权限运行，先断开再核对范围并重新确认。[更新与签名说明](docs/usage.md#检查更新)
 
 ## 构建
 
@@ -73,6 +73,6 @@ python build.py --test --sdk 'D:\Android' --output 'PowerFix-unsigned.apk'
 
 该命令输出已对齐的未签名 APK。覆盖安装要求签名证书与手机上已安装的版本一致。签名密钥与密码由本机另行提供。
 
-v2.0 至 v3.6.2 与使用新发布证书的 v1.9.1 采用同一签名，证书 SHA-256 指纹为 `660e10bd7861776179393037c8703e93ed61a7f7f53c55d427958a7fc71b31b9`。不同签名的版本无法直接覆盖。
+v2.0 至 v3.6.3 与使用新发布证书的 v1.9.1 采用同一签名，证书 SHA-256 指纹为 `660e10bd7861776179393037c8703e93ed61a7f7f53c55d427958a7fc71b31b9`。不同签名的版本无法直接覆盖。
 
 PowerFix 使用 Android 自带的无线配对授权，配对身份由 Android 密钥库加密保存，连接完成后关闭 ADB 会话。连接只接受本机地址。配对会授予 PowerFix 自身 `WRITE_SECURE_SETTINGS`，并在符合条件时通过 Android 角色服务设置 Google 助理。应用会核对默认助理和电源键设置。

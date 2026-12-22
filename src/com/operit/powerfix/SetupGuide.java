@@ -50,7 +50,7 @@ final class SetupGuide {
         LinearLayout content = ui.column(null, 0);
         content.setPadding(0, 0, 0, ui.dp(12));
         scroll.addView(content);
-        ui.step(content, 1, "选好唤醒方式", XiaoAiRelay.supported()
+        ui.step(content, 1, "选好唤醒方式", XiaoAiRelay.supported() && XiaoAiRelay.hasXiaoAi(activity)
                 ? "先关闭「长按电源键唤醒小爱」。要用「小爱同学」，请保留小爱的「语音唤醒」，再勾选「小爱转接」。"
                 : PowerFixSettings.isHyperOs() ? "关闭「长按电源键唤醒小爱」，再选好默认数字助理。" : "在系统设置里选好默认数字助理。");
         ui.step(content, 2, "点「应用设置」", Build.VERSION.SDK_INT >= 30
@@ -60,6 +60,11 @@ final class SetupGuide {
                 ? "转接启动后可以关闭无线调试。想在重启后自动恢复，请允许后台自启动，并开启首页的「重启后自动恢复转接」。"
                 : "授权后可以关闭无线调试。");
         ui.divider(content, 14);
+        if (XiaoAiRelay.supported()) {
+            LinearLayout circle=ui.disclosure(content,"如何开启即圈即搜？",false);
+            ui.body(circle,"在主用户下将 Google 设为默认数字助理，开启「使用屏幕和应用数据」。勾选「长按底边即圈即搜」，选择时长后点「应用设置」，按提示完成本机配对。不需要小爱、无障碍或手机 MCP。",0);
+            ui.body(circle,"解锁后长按当前画面最底边中央。屏幕转向时先松手再按。辅助进程只在本机判定触摸动作，圈搜由 Google 处理画面。设备不支持读取触控事件、无法唯一识别触控屏或 Google 不支持圈搜时可能无法使用。",6);
+        }
         if(PowerFixSettings.isHyperOs()) {
             LinearLayout lock=ui.disclosure(content,"如何在息屏时唤醒 Gemini？",false);
             ui.body(lock,"首页展开「息屏唤醒」，点「打开 Google 锁屏显示权限」，把 Google 的「锁屏显示」设为允许。再到 Gemini 设置，开启「在锁屏状态下使用 Gemini」。",0);

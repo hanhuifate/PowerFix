@@ -17,15 +17,24 @@ final class WakeFeedback {
     static final String ENABLED = "wake_haptic";
     static final String STYLE = "wake_haptic_style";
     static final int LIGHT = 0, DEEP = 1, LONG = 2;
-    // K80 reports MIUI effectId=3 as the HAL's prebaked THUD. Public SDKs do
+    // Some devices expose effect 3 as the HAL prebaked THUD. Public SDKs do
     // not expose this effect by name. Use HEAVY_CLICK if an OEM rejects it.
-    private static final int K80_THUD = 3;
+    private static final int THUD = 3;
     private static final String ROBIN = "com.google.android.apps.search.assistant.surfaces.voice.robin.";
     private static final long COOLDOWN_MS = 1500;
     private long lastPulse = -COOLDOWN_MS;
 
+    private static boolean hasThud(Vibrator vibrator) {
+        if (Build.VERSION.SDK_INT < 30 || vibrator == null) return false;
+        try {
+            return vibrator.areEffectsSupported(THUD)[0] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     static int style(Context context) {
-        int fallback = "zorn".equals(Build.DEVICE) ? DEEP : LIGHT;
+        int fallback = hasThud(context.getSystemService(Vibrator.class)) ? DEEP : LIGHT;
         int value = Maintenance.preferences(context).getInt(STYLE, fallback);
         return value >= LIGHT && value <= LONG ? value : fallback;
     }
@@ -76,13 +85,13 @@ final class WakeFeedback {
             Vibrator vibrator = context.getSystemService(Vibrator.class);
             int style = style(context);
             if (Build.VERSION.SDK_INT >= 33) {
-                vibrator.vibrate(effect(style),
+                vibrator.vibrate(effect(style, vibrator),
                         VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY));
             } else {
                 AudioAttributes attributes = new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).build();
                 if (Build.VERSION.SDK_INT >= 26) {
-                    vibrator.vibrate(effect(style), attributes);
+                    vibrator.vibrate(effect(style, vibrator), attributes);
                 } else {
                     vibrator.vibrate(style == LONG ? 100 : style == DEEP ? 28 : 14, attributes);
                 }
@@ -94,7 +103,7 @@ final class WakeFeedback {
         }
     }
 
-    private static VibrationEffect effect(int style) {
+    private static VibrationEffect effect(int style, Vibrator vibrator) {
         if (style == LONG) {
             return VibrationEffect.createOneShot(100, VibrationEffect.DEFAULT_AMPLITUDE);
         }
@@ -102,9 +111,9 @@ final class WakeFeedback {
             return style == DEEP ? VibrationEffect.createOneShot(28, 150)
                     : VibrationEffect.createOneShot(14, 75);
         }
-        if (style == DEEP && "zorn".equals(Build.DEVICE)) {
+        if (style == DEEP && hasThud(vibrator)) {
             try {
-                return VibrationEffect.createPredefined(K80_THUD);
+                return VibrationEffect.createPredefined(THUD);
             } catch (IllegalArgumentException unsupported) {
                 // Keep a tactile option on firmwares with a different effect table.
             }

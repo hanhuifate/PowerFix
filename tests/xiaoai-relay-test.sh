@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 file=assets/xiaoai-relay.sh
-check=$(sed -n '/^notify() {/,/^ready && /p' "$file" | sed '$d; /^ticks() {/,/^}/d; s@>/dev/null 9>\&- \&$@>/dev/null@')
+check=$(sed -n '/^notify() {/,/^ready || exit 6$/p' "$file" | sed '$d; /^ticks() {/,/^}/d; s@>/dev/null 9>\&- \&$@>/dev/null@')
 loop=$(sed -n '/^last=-/,$p' "$file" | sed 's/read -pr line/read -r line/; /case "\$line" in$/a\        TEST_HOLD) clock=$((clock+93)); continue ;; TEST_COLD) clock=$((clock+40)); continue ;; TEST_LATE) clock=$((clock+28)); continue ;; TEST_DELAY) clock=$((clock+160)); continue ;; TEST_LOCK) locked=true; continue ;; TEST_CALL) mode=MODE_IN_CALL; continue ;; TEST_SWITCH) assistant=other; continue ;;
 ')
 fail() { echo "Failed: $*" >&2; exit 1; }

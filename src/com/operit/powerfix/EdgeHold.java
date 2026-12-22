@@ -1,6 +1,6 @@
 package com.operit.powerfix;
 
-/** K80 type-B touch reports. No gesture injection, grabbing, or coordinate history. */
+/** Type-B touch reports. No gesture injection, grabbing, or coordinate history. */
 final class EdgeHold {
     static final int FAST = 350, STANDARD = 520, STEADY = 800;
     static int normalize(int ms) {
@@ -14,20 +14,37 @@ final class EdgeHold {
         return STANDARD;
     }
     final int holdMs;
-    EdgeHold(int ms) { holdMs = normalize(ms); }
+    private final int minX, minY, width, height, depth, slop;
+    EdgeHold(int ms, TouchPanel panel) {
+        this(ms,panel.minX,panel.minY,panel.width,panel.height);
+    }
+
+    EdgeHold(int ms, int minX, int minY, int width, int height) {
+        holdMs = normalize(ms);
+        this.minX = minX;
+        this.minY = minY;
+        this.width = width;
+        this.height = height;
+        // Scale the previously tested edge depth and drift by the shorter panel axis.
+        int shorter = Math.min(width, height);
+        depth = Math.max(1, shorter / 12);
+        slop = Math.max(1, (int)(shorter * 5L / 192));
+    }
     private int slot, fingers, x = -1, y = -1, originX, originY;
     private boolean first, blocked;
     private long deadline;
     private int edge = -1;
 
-    // Physical K80 panel: 100 units per pixel. Middle 44%, bottom 32 dp.
-    // Surface.ROTATION_90 maps the physical left edge to the logical bottom.
-    private static int edgeRotation(int x, int y) {
-        if (x < 0 || x >= 144000 || y < 0 || y >= 320000) return -1;
-        if (x >= 40320 && x < 103680 && y >= 308000) return 0;
-        if (y >= 89600 && y < 230400) {
-            if (x < 12000) return 1;
-            if (x >= 132000) return 3;
+    private static boolean middle(int value, int length) {
+        return value * 100L >= length * 28L && value * 100L < length * 72L;
+    }
+
+    // For 90 and 270 degrees the physical left or right side is the logical bottom.
+    private int edgeRotation(int x, int y) {
+        if (middle(x,width) && y >= height-depth) return 0;
+        if (middle(y,height)) {
+            if (x < depth) return 1;
+            if (x >= width-depth) return 3;
         }
         return -1;
     }
@@ -62,12 +79,13 @@ final class EdgeHold {
                     if (single) { blocked = false; first = true; x = y = -1; }
                 }
             } else if (!blocked && fingers == 1 && slot == 0) {
-                if (code == 53) x = value;
-                if (code == 54) y = value;
+                if (code == 53) x = value - minX;
+                if (code == 54) y = value - minY;
             }
             return;
         }
         if (type != 0 || code != 0 || blocked || fingers != 1) return;
+        if (x < 0 || x >= width || y < 0 || y >= height) { cancel(); return; }
         if (first) {
             first = false;
             edge = edgeRotation(x, y);
@@ -75,7 +93,7 @@ final class EdgeHold {
             originX = x;
             originY = y;
             deadline = now + holdMs;
-        } else if (Math.abs(x-originX) > 3750 || Math.abs(y-originY) > 3750) {
+        } else if (Math.abs(x-originX) > slop || Math.abs(y-originY) > slop) {
             cancel();
         }
     }

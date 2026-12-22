@@ -1,7 +1,9 @@
 #!/system/bin/sh
-# PowerFix on K80. Opt-in, one boot. No microphone, file logs or saved key.
-[ "$(id -u)" = 2000 ] && [ "$(getprop ro.product.device)" = zorn ] &&
-    [ "$(getprop ro.build.version.sdk)" = 37 ] || exit 2
+# Opt-in for one boot. Only the selected features require their own system components.
+[ "$(id -u)" = 2000 ] || exit 2
+sdk=$(getprop ro.build.version.sdk)
+case "$sdk" in ''|*[!0-9]*) exit 2 ;; esac
+[ "$sdk" -ge 30 ] || exit 2
 pf=com.operit.powerfix
 voice=true
 allow_lock=$2
@@ -15,11 +17,16 @@ uid_for() {
         [ "$pkg" = "package:$1" ] && echo "${uid#uid:}"
     done
 }
-v=$(uid_for "$vt")
 p=$(uid_for "$pf")
-a=$(uid_for com.miui.voiceassist)
-case "$v:$p:$a" in *[!0-9:]*|:*|*::*|*:) exit 3 ;; esac
-[ "$v" != "$p" ] && [ "$a" != "$p" ] && [ "$v" != "$a" ] || exit 3
+case "$p" in ''|*[!0-9]*) exit 3 ;; esac
+uids="$p,1000,2000"
+if [ "$voice" = true ]; then
+    v=$(uid_for "$vt")
+    a=$(uid_for com.miui.voiceassist)
+    case "$v:$a" in *[!0-9:]*|:*|*:) exit 3 ;; esac
+    [ "$v" != "$p" ] && [ "$a" != "$p" ] && [ "$v" != "$a" ] || exit 3
+    uids="$v,$a,$uids"
+fi
 apk=$(pm path --user 0 "$pf" | sed -n '1s/^package://p')
 # HyperOS may only start its detector after opening the Xiaomi voice settings.
 # Subscribe to its UID now, including events from a process created later.
@@ -30,7 +37,7 @@ flock -n 0 <&9 || exit 5
 notify() {
     detector=false
     if [ "$voice" = false ]; then detector=true; fi
-    if [ "$1" = true ] && detector_ready; then detector=true; fi
+    if [ "$voice" = true ] && [ "$1" = true ] && detector_ready; then detector=true; fi
     circle_alive=false
     if [ "$1" = true ] && [ -n "${circle_pid:-}" ] && kill -0 "$circle_pid" 2>/dev/null; then circle_alive=true; fi
     cmd activity broadcast --user 0 --receiver-registered-only -a "$pf.RELAY_STATUS" \
@@ -119,12 +126,17 @@ detector_ready() {
         grep -q -F 'u0 com.miui.voicetrigger/.VoiceTriggerService'
 }
 # Locked use requires first unlock after boot, opt-in, and Google lock-screen permission.
-ready && power_ready || exit 6
+ready || exit 6
+if [ "$voice" = true ] || [ "$allow_lock" = 1 ]; then
+    power_ready || exit 6
+elif [ "$allow_circle" != 1 ]; then
+    exit 6
+fi
 if [ "$voice" = true ]; then
     [ "$(cmd settings get global voice_trigger_enabled)" = 1 ] || exit 6
 fi
 t=$(date +%s.%3N)
-logcat -b main -b system -b events -v tag -T "$t" --uid="$v,$a,$p,1000,2000" \
+logcat -b main -b system -b events -v tag -T "$t" --uid="$uids" \
     -e '^onRecognition: recognitionEvent|^notifyPreWakeup bundle:|^startVoiceService bundle:|^addRootLayout:|^PF_(PING|STOP)$|^Waking up from .*WAKE_REASON_POWER_BUTTON|^Going to sleep due|^enter startAudioVisual with android.intent.action.KEYCODE_POWER_UP$|^showSessionForActiveService' \
     -s PowerManagerService:I AudioService:D VoiceInteractionManager:D VT_LegacyWakeupSession:I VT_VoiceAssistStartUtils:I VA_FloatManager:I PowerFixRelay:I 9>&- |&
 reader=$!
@@ -139,6 +151,11 @@ trap 'exit' HUP INT TERM
 if [ "$allow_circle" = 1 ]; then
     CLASSPATH="$apk" /system/bin/app_process /system/bin --nice-name=pf-circle com.operit.powerfix.CircleSearch "$hold_ms" 9>&- </dev/null >/dev/null 2>&1 &
     circle_pid=$!
+    # Do not leave a relay running on its own when the only requested helper fails.
+    if [ "$voice" = false ] && [ "$allow_lock" != 1 ]; then
+        sleep 0.6
+        kill -0 "$circle_pid" 2>/dev/null || exit 7
+    fi
 fi
 last=-300
 power_at=-300

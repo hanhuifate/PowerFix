@@ -29,15 +29,18 @@ final class XiaoAiRelay {
     private static final String TAG = "PowerFixRelay";
 
     static boolean supported() {
-        return Build.VERSION.SDK_INT == 37 && "zorn".equals(Build.DEVICE);
+        return Build.VERSION.SDK_INT >= 30; // on-device wireless pairing
     }
 
     static boolean canStart(Context context) {
-        if (!supported() || !PowerFixSettings.canChooseDefault(context)
-                || !PowerFixSettings.googleIsSelected(context)
-                || !PowerFixSettings.serviceMatchesAssistant(context)) {
-            return false;
-        }
+        return supported() && PowerFixSettings.canChooseDefault(context)
+                && PowerFixSettings.googleIsSelected(context)
+                && PowerFixSettings.serviceMatchesAssistant(context)
+                && (!voiceEnabled(context) || hasXiaoAi(context))
+                && (!lockEnabled(context) || PowerFixSettings.isHyperOs());
+    }
+
+    static boolean hasXiaoAi(Context context) {
         try {
             for (String pkg : new String[]{"com.miui.voicetrigger", "com.miui.voiceassist"}) {
                 ApplicationInfo app = context.getPackageManager().getApplicationInfo(pkg, 0);
@@ -81,6 +84,7 @@ final class XiaoAiRelay {
     static boolean lockEnabled(Context c) { return Maintenance.preferences(c).getBoolean(LOCK_WAKE,false); }
     private static final String CIRCLE="relay_circle";
     static boolean circleEnabled(Context c) { return Maintenance.preferences(c).getBoolean(CIRCLE,false); }
+    private final boolean hasVoice;
     private final Switch circle;
     private boolean circleRunning;
     private static final String HOLD = "circle_hold_ms";
@@ -135,9 +139,9 @@ final class XiaoAiRelay {
             boolean circleFailed = active && circleEnabled(activity) && !circleRunning;
             boolean waiting = active && !intent.getBooleanExtra("detector", false);
             open.setVisibility(waiting ? View.VISIBLE : View.GONE);
-            if (active && !dirty) choice.setChecked(voiceEnabled(activity));
+            if (active && !dirty) select(voiceEnabled(activity));
             updateAutoOption();
-            String message = !active ? "唤醒脚本已停止" : circleFailed ? "圈搜未启动，请重新应用设置。"
+            String message = !active ? "唤醒脚本已停止" : circleFailed ? "圈搜辅助进程未运行。请重新应用设置，仍失败请先关闭圈搜，单独使用其他功能。"
                     : waiting ? "等待小爱启动。打开一次「语音唤醒」页即可。"
                     : voiceEnabled(activity) ? "小爱转接运行中。" : lockEnabled(activity) ? "息屏长按补救已启动。" : "";
             if (circleRunning) message += "即圈即搜运行中 · " + savedHold(activity) + " 毫秒。";
@@ -152,14 +156,17 @@ final class XiaoAiRelay {
         this.activity = activity;
         this.ui = ui;
         ui.divider(panel, 8);
-        choice = ui.toggle(panel, "小爱转接", RelayRestore.enabled(activity) && voiceEnabled(activity));
+        hasVoice = hasXiaoAi(activity);
+        choice = ui.toggle(panel, "小爱转接", hasVoice && RelayRestore.enabled(activity) && voiceEnabled(activity));
+        choice.setEnabled(hasVoice);
         choice.setSaveEnabled(false);
         choice.setOnCheckedChangeListener((v, enabled) -> {
             dirty = true;
             refresh.run();
         });
-        ui.body(panel, "说「小爱同学」，用 Gemini 回答。锁屏使用请展开「息屏唤醒」。", 0);
-        ui.body(panel, INTERVAL_NOTE, 4);
+        ui.body(panel, hasVoice ? "说「小爱同学」，用 Gemini 回答。转接效果取决于系统唤醒服务。"
+                : "未检测到已启用的小爱语音唤醒和助手系统组件。可单独开启下方圈搜。", 0);
+        if (hasVoice) ui.body(panel, INTERVAL_NOTE, 4);
         ui.divider(panel, 8);
         circle = ui.toggle(panel, "长按底边即圈即搜", circleEnabled(activity));
         circle.setSaveEnabled(false);
@@ -171,7 +178,7 @@ final class XiaoAiRelay {
             dirty = true;
             refresh.run();
         });
-        ui.body(panel, "解锁后，竖屏或左右横屏都可按住当前画面的最底边中央，隐藏横条也可用。选择时长后点「应用设置」。易误触时选「稳妥」。", 4);
+        ui.body(panel, "点「应用设置」自动识别触控屏。解锁后长按当前画面最底边中央，支持竖屏和左右横屏，隐藏横条也可用。需要系统和 Google 支持圈搜。", 4);
         ui.body(panel, "需本机 ADB 配对。开启后辅助进程持续接收触摸事件，只在本机判断长按，不保存或上传轨迹。圈搜由 Google 处理当前屏幕。", 5);
         status = ui.feedback(panel);
         open = ui.link(panel, "打开小爱唤醒设置", this::openSettings);
@@ -253,10 +260,10 @@ final class XiaoAiRelay {
         }
     }
 
-    boolean selected() { return choice.isChecked(); }
+    boolean selected() { return hasVoice && choice.isChecked(); }
     boolean running() { return running && !changedMode(); }
-    void select(boolean selected) { choice.setChecked(selected); }
-    void setEnabled(boolean enabled) { choice.setEnabled(enabled); circle.setEnabled(enabled); holdButton.setEnabled(enabled); automatic.setEnabled(enabled); if(lockVoice!=null) lockVoice.setEnabled(enabled); }
+    void select(boolean selected) { choice.setChecked(hasVoice && selected); }
+    void setEnabled(boolean enabled) { choice.setEnabled(enabled && hasVoice); circle.setEnabled(enabled); holdButton.setEnabled(enabled); automatic.setEnabled(enabled); if(lockVoice!=null) lockVoice.setEnabled(enabled); }
 
     void disable() {
         boolean stop = running || RelayRestore.enabled(activity);

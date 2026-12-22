@@ -345,7 +345,7 @@ public final class BootActivity extends Activity {
             Maintenance.preferences(this).edit().putBoolean(WakeFeedback.ENABLED, enabled).apply();
             ui.show(pulseResult, enabled && !serviceEnabled() ? "还需在上方开启无障碍服务。" : "", ui.primary);
         });
-        if (relay != null) {
+        if (relay != null && XiaoAiRelay.hasXiaoAi(this)) {
             ui.divider(advanced, 10);
             ui.section(advanced, "小爱转接");
             relay.details(advanced);
