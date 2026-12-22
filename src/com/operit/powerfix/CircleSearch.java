@@ -1,0 +1,122 @@
+package com.operit.powerfix;
+
+import android.os.Build;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.os.SystemClock;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
+import android.util.Log;
+import java.io.BufferedReader;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+/** Opt-in, local shell companion. No exported IPC, file output or network access. */
+public final class CircleSearch {
+    private static final String TAG = "PowerFixCircle";
+    private static final String GOOGLE = "com.google.android.googlequicksearchbox/com.google.android.voiceinteraction.GsaVoiceInteractionService";
+    private static String read(String... command) throws Exception {
+        Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+        StringBuilder result = new StringBuilder();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+            for (String line; (line = r.readLine()) != null;) result.append(line.trim()).append('\n');
+        }
+        if (p.waitFor()!=0) throw new IllegalStateException();
+        return result.toString().trim();
+    }
+
+    private static String touchPanel() throws Exception {
+        String path = null;
+        boolean panel = false, x = false;
+        for (String line : read("/system/bin/getevent","-lp").split("\n")) {
+            if (line.startsWith("add device ")) {
+                path = line.substring(line.lastIndexOf(' ')+1);
+                panel = x = false;
+            } else if (line.equals("name:     \"focaltech_ts\"") || line.matches("name:\\s+\"focaltech_ts\"")) {
+                panel = true;
+            } else if (panel && line.contains("ABS_MT_POSITION_X") && line.contains("min 0, max 143999,")) {
+                x = true;
+            } else if (panel && x && line.contains("ABS_MT_POSITION_Y") && line.contains("min 0, max 319999,")
+                    && path != null && path.matches("/dev/input/event[0-9]+")) return path;
+        }
+        throw new IllegalStateException("panel");
+    }
+
+    private static boolean allowed() throws Exception {
+        if (!GOOGLE.equals(read("/system/bin/settings","--user","0","get","secure","voice_interaction_service"))) return false;
+        String policy = read("/system/bin/dumpsys","window","policy");
+        if (!policy.contains("mCurrentUserId=0\n") || !policy.contains("showing=false")
+                || !policy.contains("inputRestricted=false") || !policy.contains("interactiveState=INTERACTIVE_STATE_AWAKE")) return false;
+        IBinder window = (IBinder)Class.forName("android.os.ServiceManager")
+                .getMethod("getService",String.class).invoke(null,"window");
+        Object wm = Class.forName("android.view.IWindowManager$Stub")
+                .getMethod("asInterface",IBinder.class).invoke(null,window);
+        Class<?> api = Class.forName("android.view.IWindowManager");
+        return Integer.valueOf(0).equals(api.getMethod("getDefaultDisplayRotation").invoke(wm))
+                && Boolean.FALSE.equals(api.getMethod("isKeyguardLocked").invoke(wm));
+    }
+
+    private static boolean invoke() throws Exception {
+        IBinder binder=(IBinder)Class.forName("android.os.ServiceManager")
+                .getMethod("getService",String.class).invoke(null,"voiceinteraction");
+        Class<?> api=Class.forName("com.android.internal.app.IVoiceInteractionManagerService");
+        Object service=Class.forName(api.getName()+"$Stub").getMethod("asInterface",IBinder.class).invoke(null,binder);
+        Method show=api.getMethod("showSessionFromSession",IBinder.class,Bundle.class,int.class,String.class);
+        Bundle b=new Bundle();
+        b.putLong("invocation_time_ms",SystemClock.elapsedRealtime());
+        b.putInt("omni.entry_point",1);
+        return Boolean.TRUE.equals(show.invoke(service,null,b,7,"PowerFix"));
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (android.os.Process.myUid()!=2000 || !"zorn".equals(Build.DEVICE) || Build.VERSION.SDK_INT!=37) return;
+        try (FileInputStream in=new FileInputStream(touchPanel())) {
+            StructPollfd p=new StructPollfd();
+            p.fd=in.getFD();
+            p.events=(short)OsConstants.POLLIN;
+            StructPollfd[] fds={p};
+            EdgeHold hold=new EdgeHold(EdgeHold.duration(args));
+            byte[] data=new byte[24*32];
+            ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.nativeOrder());
+            Log.i(TAG,"ready hold_ms="+hold.holdMs);
+            final int parent=Os.getppid();
+            final java.io.File source=new java.io.File(System.getenv("CLASSPATH"));
+            boolean checked=false;
+            for (;;) {
+                int wait=hold.deadline()==0 ? -1 : (int)Math.max(0,hold.deadline()-(checked ? 0 : 155)-SystemClock.uptimeMillis());
+                if (Os.poll(fds,wait)==0) {
+                    long deadline=hold.deadline();
+                    if (deadline==0) continue;
+                    try {
+                        if (!checked) {
+                            if (parent!=Os.getppid() || !source.isFile()) return;
+                            if (!allowed()) { hold.cancel(); Log.i(TAG,"inactive"); continue; }
+                            // Drain queued motion and lifts before deciding whether to fire.
+                            checked=true;
+                            continue;
+                        }
+                        if (SystemClock.uptimeMillis()<deadline) continue;
+                        hold.cancel();
+                        checked=false;
+                        if (SystemClock.uptimeMillis()-deadline>350) continue;
+                        Log.i(TAG,invoke() ? "requested" : "unavailable");
+                    } catch (Exception e) { hold.cancel(); checked=false; Log.w(TAG,"unavailable "+e.getClass().getSimpleName()); }
+                    continue;
+                }
+                if ((p.revents & OsConstants.POLLIN)==0) break;
+                int count=in.read(data);
+                if (count<=0 || count%24!=0) break;
+                long now=SystemClock.uptimeMillis();
+                for (int i=0; i<count; i+=24) {
+                    hold.event(b.getShort(i+16),b.getShort(i+18),b.getInt(i+20),now);
+                    if (hold.deadline()==0) checked=false;
+                }
+                java.util.Arrays.fill(data,0,count,(byte)0);
+            }
+        }
+    }
+}

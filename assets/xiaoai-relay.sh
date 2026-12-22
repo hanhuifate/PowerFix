@@ -5,6 +5,8 @@
 pf=com.operit.powerfix
 voice=true
 allow_lock=$2
+allow_circle=${3:-0}
+case "${4:-520}" in 350|800) hold_ms=$4 ;; *) hold_ms=520 ;; esac
 [ "$1" != power_only ] || voice=false
 vt=com.miui.voicetrigger
 g=com.google.android.googlequicksearchbox/com.google.android.voiceinteraction.GsaVoiceInteractionService
@@ -29,8 +31,10 @@ notify() {
     detector=false
     if [ "$voice" = false ]; then detector=true; fi
     if [ "$1" = true ] && detector_ready; then detector=true; fi
+    circle_alive=false
+    if [ "$1" = true ] && [ -n "${circle_pid:-}" ] && kill -0 "$circle_pid" 2>/dev/null; then circle_alive=true; fi
     cmd activity broadcast --user 0 --receiver-registered-only -a "$pf.RELAY_STATUS" \
-        -p "$pf" --ez running "$1" --ez detector "$detector" >/dev/null
+        -p "$pf" --ez running "$1" --ez detector "$detector" --ez circle "$circle_alive" >/dev/null
 }
 # The lock screen remains in charge. Never dismiss it or operate apps behind it.
 screen_route() {
@@ -124,8 +128,18 @@ logcat -b main -b system -b events -v tag -T "$t" --uid="$v,$a,$p,1000,2000" \
     -e '^onRecognition: recognitionEvent|^notifyPreWakeup bundle:|^startVoiceService bundle:|^addRootLayout:|^PF_(PING|STOP)$|^Waking up from .*WAKE_REASON_POWER_BUTTON|^Going to sleep due|^enter startAudioVisual with android.intent.action.KEYCODE_POWER_UP$|^showSessionForActiveService' \
     -s PowerManagerService:I AudioService:D VoiceInteractionManager:D VT_LegacyWakeupSession:I VT_VoiceAssistStartUtils:I VA_FloatManager:I PowerFixRelay:I 9>&- |&
 reader=$!
-trap 'kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null' EXIT
+circle_pid=
+cleanup() {
+    if [ -n "$circle_pid" ]; then kill "$circle_pid" 2>/dev/null; wait "$circle_pid" 2>/dev/null; fi
+    kill "$reader" 2>/dev/null
+    wait "$reader" 2>/dev/null
+}
+trap cleanup EXIT
 trap 'exit' HUP INT TERM
+if [ "$allow_circle" = 1 ]; then
+    CLASSPATH="$apk" /system/bin/app_process /system/bin --nice-name=pf-circle com.operit.powerfix.CircleSearch "$hold_ms" 9>&- </dev/null >/dev/null 2>&1 &
+    circle_pid=$!
+fi
 last=-300
 power_at=-300
 checked=-300

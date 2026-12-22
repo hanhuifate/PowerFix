@@ -89,7 +89,7 @@ public final class BootActivity extends Activity {
         buildHeader(page);
         pairing = new PairingPanel(this, ui, setup, page);
         pairing.restore(state);
-        if (managingPairing && state != null && !setup.running()) setup.setRelay(state.getBoolean(RELAY) || state.getBoolean("wake_lock_choice"));
+        if (managingPairing && state != null && !setup.running()) setup.setRelay(state.getBoolean(RELAY) || state.getBoolean("wake_lock_choice") || state.getBoolean("circle_choice"));
         backToStatus = ui.link(page, "保留当前助理，返回首页", () -> {
             managingPairing = false;
             PairingService.dismiss(this);
@@ -175,7 +175,11 @@ public final class BootActivity extends Activity {
         }
         if (XiaoAiRelay.supported()) {
             relay = new XiaoAiRelay(this, ui, panel, this::refresh);
-            if (state != null) relay.select(state.getBoolean(RELAY, relay.selected()));
+            if (state != null) {
+                relay.select(state.getBoolean(RELAY, relay.selected()));
+                relay.selectCircle(state.getBoolean("circle_choice",relay.circleSelected()));
+                relay.selectHold(state.getInt("circle_hold",relay.selectedHold()));
+            }
             else if (setup.relayMode()) relay.select(XiaoAiRelay.voiceEnabled(this));
         }
         if (PowerFixSettings.isHyperOs()) {
@@ -381,6 +385,8 @@ public final class BootActivity extends Activity {
         if (relay != null) {
             state.putBoolean(RELAY, relay.selected());
             state.putBoolean("wake_lock_choice",relay.lockSelected());
+            state.putBoolean("circle_choice",relay.circleSelected());
+            state.putInt("circle_hold",relay.selectedHold());
         }
         state.putBoolean("managing_pairing", managingPairing);
         pairing.save(state);
@@ -615,7 +621,7 @@ public final class BootActivity extends Activity {
         ui.show(result, "", ui.secondary);
         if (want && (!PowerFixSettings.canChooseDefault(this)
                 || !PowerFixSettings.allowsSelectingGoogle(this) || !PowerFixSettings.googleIsAvailable(this))) {
-            ui.show(result, "息屏补救与小爱转接需要 Google。请先在主用户下选择 Google 助理。", ui.danger);
+            ui.show(result, "圈搜、息屏补救和小爱转接需要 Google。请先在主用户下选择 Google 助理。", ui.danger);
             return;
         }
         if (relay != null) relay.prepare();

@@ -61,7 +61,8 @@ final class XiaoAiRelay {
         // The same lock is held for the reader lifetime. A second Apply must be idempotent.
         String lock = "/data/local/tmp/powerfix-xiaoai.lock";
         boolean voice = voiceEnabled(context);
-        String mode = (voice ? "voice" : "power_only") + (lockEnabled(context) ? " 1" : " 0");
+        String mode = (voice ? "voice" : "power_only") + (lockEnabled(context) ? " 1" : " 0")
+                + (circleEnabled(context) ? " 1" : " 0") + " " + savedHold(context);
         return (voice ? "if [ \"$(cmd settings get global voice_trigger_enabled)\" != 1 ]; then echo OFF; exit 0; fi; " : "")
                 + "active() { [ -f " + lock + " ] && ! flock -n 0 <" + lock + "; }; "
                 + "if active; then log -p i -t PowerFixRelay PF_PING; sleep 0.2; fi; "
@@ -69,6 +70,7 @@ final class XiaoAiRelay {
                 + "' PowerFix-XiaoAi " + mode + " </dev/null >/dev/null 2>&1 & "
                 + "pid=$!; sleep 1; kill -0 \"$pid\" 2>/dev/null || exit 1; fi; "
                 + "active || exit 1; "
+                + (circleEnabled(context) ? "pidof pf-circle >/dev/null || exit 1; " : "")
                 + (voice ? "if dumpsys activity services com.miui.voicetrigger | grep -q -F "
                 + "'u0 com.miui.voicetrigger/.VoiceTriggerService'; then echo RUNNING; else echo WAITING; fi" : "echo RUNNING");
     }
@@ -77,6 +79,39 @@ final class XiaoAiRelay {
     private static final String VOICE="relay_voice_enabled";
     static boolean voiceEnabled(Context c) { return Maintenance.preferences(c).getBoolean(VOICE,true); }
     static boolean lockEnabled(Context c) { return Maintenance.preferences(c).getBoolean(LOCK_WAKE,false); }
+    private static final String CIRCLE="relay_circle";
+    static boolean circleEnabled(Context c) { return Maintenance.preferences(c).getBoolean(CIRCLE,false); }
+    private final Switch circle;
+    private boolean circleRunning;
+    private static final String HOLD = "circle_hold_ms";
+    private static final int[] TIMES = {EdgeHold.FAST, EdgeHold.STANDARD, EdgeHold.STEADY};
+    private static final String[] SPEEDS = {"快速", "标准", "稳妥"};
+    private final Button holdButton;
+    private int holdMs;
+    private static int savedHold(Context c) {
+        return EdgeHold.normalize(Maintenance.preferences(c).getInt(HOLD,EdgeHold.STANDARD));
+    }
+    int selectedHold() { return holdMs; }
+    void selectHold(int value) {
+        holdMs = EdgeHold.normalize(value);
+        int index = holdMs == EdgeHold.FAST ? 0 : holdMs == EdgeHold.STEADY ? 2 : 1;
+        holdButton.setText("长按时长　" + SPEEDS[index] + " · " + holdMs + " 毫秒  ▾");
+    }
+    private void chooseHold() {
+        String[] labels = new String[TIMES.length];
+        int index = 1;
+        for (int i = 0; i < TIMES.length; i++) {
+            labels[i] = SPEEDS[i] + "　" + TIMES[i] + " 毫秒";
+            if (TIMES[i] == holdMs) index = i;
+        }
+        new android.app.AlertDialog.Builder(activity).setTitle("即圈即搜长按时长")
+                .setSingleChoiceItems(labels,index,(dialog,i) -> {
+                    dialog.dismiss();
+                    selectHold(TIMES[i]);
+                    dirty = true;
+                    refresh.run();
+                }).setNegativeButton("取消",null).show();
+    }
     private Switch lockVoice;
     private final Activity activity;
     private final PowerFixUi ui;
@@ -96,13 +131,18 @@ final class XiaoAiRelay {
             main.removeCallbacks(noResponse);
             stopping = false;
             running = active;
+            circleRunning = active && intent.getBooleanExtra("circle",false);
+            boolean circleFailed = active && circleEnabled(activity) && !circleRunning;
             boolean waiting = active && !intent.getBooleanExtra("detector", false);
             open.setVisibility(waiting ? View.VISIBLE : View.GONE);
             if (active && !dirty) choice.setChecked(voiceEnabled(activity));
             updateAutoOption();
-            ui.show(status, waiting ? "等待小爱启动。打开一次「语音唤醒」页即可。"
-                    : active ? (voiceEnabled(activity) ? "转接运行中，可关闭无线调试。" : "息屏长按补救已启动。") : "转接已停止",
-                    waiting ? ui.danger : active ? ui.success : ui.secondary);
+            String message = !active ? "唤醒脚本已停止" : circleFailed ? "圈搜未启动，请重新应用设置。"
+                    : waiting ? "等待小爱启动。打开一次「语音唤醒」页即可。"
+                    : voiceEnabled(activity) ? "小爱转接运行中。" : lockEnabled(activity) ? "息屏长按补救已启动。" : "";
+            if (circleRunning) message += "即圈即搜运行中 · " + savedHold(activity) + " 毫秒。";
+            if (active && !waiting && !circleFailed) message += "可关闭无线调试。";
+            ui.show(status, message, waiting || circleFailed ? ui.danger : active ? ui.success : ui.secondary);
             refresh.run();
         }
     };
@@ -119,13 +159,26 @@ final class XiaoAiRelay {
             refresh.run();
         });
         ui.body(panel, "说「小爱同学」，用 Gemini 回答。锁屏使用请展开「息屏唤醒」。", 0);
+        ui.body(panel, INTERVAL_NOTE, 4);
+        ui.divider(panel, 8);
+        circle = ui.toggle(panel, "长按底边即圈即搜", circleEnabled(activity));
+        circle.setSaveEnabled(false);
+        holdButton = ui.link(panel, "", this::chooseHold);
+        selectHold(savedHold(activity));
+        holdButton.setVisibility(circleSelected() ? View.VISIBLE : View.GONE);
+        circle.setOnCheckedChangeListener((v,on) -> {
+            holdButton.setVisibility(on ? View.VISIBLE : View.GONE);
+            dirty = true;
+            refresh.run();
+        });
+        ui.body(panel, "解锁后竖屏按住最底边中央，隐藏横条也可用。选择时长后点「应用设置」。易误触时选「稳妥」。", 4);
+        ui.body(panel, "需本机 ADB 配对。开启后辅助进程持续接收触摸事件，只在本机判断长按，不保存或上传轨迹。圈搜由 Google 处理当前屏幕。", 5);
         status = ui.feedback(panel);
         open = ui.link(panel, "打开小爱唤醒设置", this::openSettings);
         open.setVisibility(View.GONE);
-        ui.body(panel, INTERVAL_NOTE, 4);
         automatic = ui.toggle(panel, "重启后自动恢复转接", TemporaryWireless.optedIn(activity));
         automatic.setSaveEnabled(false);
-        autoHint = ui.body(panel, "首次开启和重启解锁后，在已信任的 Wi-Fi 下临时打开无线调试。启动完成或超时后关闭。期间已配对设备也可能连接。", 0);
+        autoHint = ui.body(panel, "同时恢复已应用的圈搜和唤醒选项。首次开启和重启解锁后，在已信任的 Wi-Fi 下临时打开无线调试。启动完成或超时后关闭。期间已配对设备也可能连接。", 0);
         automatic.setOnCheckedChangeListener((button, value) -> {
             if (value == TemporaryWireless.optedIn(activity)) return;
             TemporaryWireless.configure(activity, value);
@@ -163,13 +216,17 @@ final class XiaoAiRelay {
     }
     boolean lockSelected() { return lockVoice!=null && lockVoice.isChecked(); }
     void selectLock(boolean value) { if(lockVoice!=null) lockVoice.setChecked(value); }
-    boolean requested() { return selected() || lockSelected(); }
+    boolean circleSelected() { return circle.isChecked(); }
+    void selectCircle(boolean value) { circle.setChecked(value); }
+    boolean requested() { return selected() || lockSelected() || circleSelected(); }
     private boolean changedMode() {
-        return selected()!=voiceEnabled(activity) || lockSelected()!=lockEnabled(activity);
+        return selected()!=voiceEnabled(activity) || lockSelected()!=lockEnabled(activity)
+                || circleSelected()!=circleEnabled(activity) || (running && circleSelected()!=circleRunning)
+                || (circleSelected() && holdMs!=savedHold(activity));
     }
     void prepare() {
         if(!requested()) {
-            Maintenance.preferences(activity).edit().remove(LOCK_WAKE).remove(VOICE).apply();
+            Maintenance.preferences(activity).edit().remove(CIRCLE).remove(LOCK_WAKE).remove(VOICE).apply();
             disable();
             return;
         }
@@ -177,7 +234,7 @@ final class XiaoAiRelay {
             if(running || RelayRestore.enabled(activity)) requestStop();
             running=false;
             Maintenance.preferences(activity).edit().putBoolean(VOICE,selected())
-                    .putBoolean(LOCK_WAKE,lockSelected()).apply();
+                    .putBoolean(LOCK_WAKE,lockSelected()).putBoolean(CIRCLE,circleSelected()).putInt(HOLD,holdMs).apply();
         }
     }
 
@@ -199,7 +256,7 @@ final class XiaoAiRelay {
     boolean selected() { return choice.isChecked(); }
     boolean running() { return running && !changedMode(); }
     void select(boolean selected) { choice.setChecked(selected); }
-    void setEnabled(boolean enabled) { choice.setEnabled(enabled); automatic.setEnabled(enabled); if(lockVoice!=null) lockVoice.setEnabled(enabled); }
+    void setEnabled(boolean enabled) { choice.setEnabled(enabled); circle.setEnabled(enabled); holdButton.setEnabled(enabled); automatic.setEnabled(enabled); if(lockVoice!=null) lockVoice.setEnabled(enabled); }
 
     void disable() {
         boolean stop = running || RelayRestore.enabled(activity);
