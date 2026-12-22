@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:canRetrieveWindowContent="false"
+    android:packageNames="com.google.android.googlequicksearchbox"
+    android:accessibilityFeedbackType="feedbackGeneric|feedbackHaptic"
     android:description="@string/assistant_service_description" />

@@ -28,6 +28,8 @@ final class PowerFixSettings {
             ComponentName.unflattenFromString(GOOGLE_ASSISTANT);
     static final String VOICE_SERVICE = "voice_interaction_service";
     static final String POWER_BUTTON = "power_button_long_press";
+    static final String XIAOAI_KEY = "long_press_power_key";
+    private static final String XIAOAI_ACTION = "launch_voice_assistant";
     private static final String PENDING_REBIND = "pending_voice_service";
     static final ScheduledThreadPoolExecutor WORKER = new ScheduledThreadPoolExecutor(1,
             task -> new Thread(task, "PowerFix-Settings"));
@@ -82,6 +84,20 @@ final class PowerFixSettings {
         return isGoogleComponent(Settings.Secure.getString(context.getContentResolver(), "assistant"));
     }
 
+    static boolean serviceMatchesAssistant(Context context) {
+        String service = Settings.Secure.getString(context.getContentResolver(), VOICE_SERVICE);
+        if (!isComponent(service)) {
+            return false;
+        }
+        ComponentName component = ComponentName.unflattenFromString(service);
+        try {
+            return component.equals(ComponentName.unflattenFromString(resolveTargetService(context)))
+                    && isEnabledVoiceService(context, component);
+        } catch (IllegalStateException noAssistant) {
+            return false;
+        }
+    }
+
     static boolean isUnsetOrXiaomiAssistant(String value) {
         if (value == null || value.trim().isEmpty()) {
             return true;
@@ -122,7 +138,7 @@ final class PowerFixSettings {
             throw new IllegalStateException("PowerFix 还没有系统设置写入权限。");
         }
         ContentResolver resolver = context.getContentResolver();
-        ensurePowerButton(resolver, APPLY_SOURCE);
+        ensurePowerButton(context, APPLY_SOURCE);
         recoverPendingRebind(context, APPLY_SOURCE);
         String current = Settings.Secure.getString(resolver, VOICE_SERVICE);
         writeTarget(resolver, current, resolveTargetService(context), APPLY_SOURCE);
@@ -136,8 +152,8 @@ final class PowerFixSettings {
             Log.e(TAG, "[reset] " + source + " step=fix result=FAILED", error);
         }
         try {
-            if (!"5".equals(Settings.Global.getString(resolver, POWER_BUTTON))) {
-                ensurePowerButton(resolver, source);
+            if (hasXiaoAiConflict(context) || !"5".equals(Settings.Global.getString(resolver, POWER_BUTTON))) {
+                ensurePowerButton(context, source);
             }
         } catch (RuntimeException error) {
             Log.e(TAG, "[reset] " + source + " step=power_button result=FAILED", error);
@@ -176,7 +192,44 @@ final class PowerFixSettings {
         return GOOGLE_ASSISTANT;
     }
 
-    private static void ensurePowerButton(ContentResolver resolver, String source) {
+    static final class Shortcut {
+        static boolean conflictsWithGoogle(boolean hyperOs, boolean google, String shortcut) {
+            return hyperOs && google && XIAOAI_ACTION.equals(shortcut);
+        }
+    }
+
+    static boolean hasXiaoAiConflict(Context context) {
+        if (!isHyperOs()) return false;
+        try {
+            return Shortcut.conflictsWithGoogle(true, googleIsSelected(context),
+                    Settings.System.getString(context.getContentResolver(), XIAOAI_KEY));
+        } catch (SecurityException restricted) {
+            Log.w(TAG, "step=xiaoai_key result=READ_RESTRICTED");
+            return false;
+        }
+    }
+
+    private static synchronized void clearXiaoAiConflict(Context context, String source) {
+        if (!hasPermission(context) || !hasXiaoAiConflict(context) || !googleIsAvailable(context)) return;
+        ContentResolver resolver = context.getContentResolver();
+        try {
+            // Do not overwrite a different shortcut chosen during the package lookup.
+            if (!hasXiaoAiConflict(context)) return;
+            boolean saved = Settings.System.putString(resolver, XIAOAI_KEY, "none");
+            String actual = Settings.System.getString(resolver, XIAOAI_KEY);
+            log(source, "xiaoai_key", XIAOAI_ACTION, actual,
+                    saved && "none".equals(actual) ? "FIXED" : "NOT_SAVED");
+        } catch (RuntimeException restricted) {
+            // The standard long-press setting is independent of this OEM extension.
+            Log.w(TAG, "[reset] " + source + " step=xiaoai_key result=FAILED type="
+                    + restricted.getClass().getSimpleName());
+        }
+    }
+
+    private static void ensurePowerButton(Context context, String source) {
+        // HyperOS can update the Android power action when the OEM shortcut changes.
+        clearXiaoAiConflict(context, source);
+        ContentResolver resolver = context.getContentResolver();
         String original = Settings.Global.getString(resolver, POWER_BUTTON);
         if ("5".equals(original)) {
             log(source, "power_button", original, "5", "OK");
@@ -234,7 +287,7 @@ final class PowerFixSettings {
             return;
         }
         ContentResolver resolver = context.getContentResolver();
-        ensurePowerButton(resolver, source);
+        ensurePowerButton(context, source);
         recoverPendingRebind(context, source);
         String original = Settings.Secure.getString(resolver, VOICE_SERVICE);
         writeTarget(resolver, original, resolveTargetService(context), source);

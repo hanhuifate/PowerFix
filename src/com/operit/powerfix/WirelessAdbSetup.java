@@ -5,30 +5,20 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
 
-import org.bouncycastle.asn1.x500.X500Name;
-import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
-import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
-import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
-
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.IOException;
-import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.SecureRandom;
-import java.security.cert.Certificate;
-import java.util.Date;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import io.github.muntashirakon.adb.AdbConnection;
 import io.github.muntashirakon.adb.AdbStream;
@@ -36,35 +26,83 @@ import io.github.muntashirakon.adb.PairingConnectionCtx;
 import io.github.muntashirakon.adb.android.AdbMdns;
 
 final class WirelessAdbSetup {
-    private static final int PAIRING_ATTEMPTS = 3;
     private static final String GRANT = "pm grant com.operit.powerfix android.permission.WRITE_SECURE_SETTINGS";
     private static final String READ_ROLE = "cmd role get-role-holders --user 0 android.app.role.ASSISTANT";
     private static final String SET_GOOGLE_ROLE = "cmd role add-role-holder --user 0 android.app.role.ASSISTANT "
             + PowerFixSettings.GOOGLE_PACKAGE;
 
-    enum Selection { CURRENT, GOOGLE, GOOGLE_NOT_INSTALLED, ROLE_NOT_CHANGED, ROLE_CONFLICT }
+    enum Selection { CURRENT, GOOGLE, GOOGLE_NOT_INSTALLED, ROLE_NOT_CHANGED, ROLE_CONFLICT,
+        RELAY, WAITING_DETECTOR, DETECTOR_OFF }
+    enum Stage { IDENTITY, DISCOVER_PAIR, PAIR, SAVE, DISCOVER_CONNECT, CONNECT, GRANT, ASSISTANT, APPLY, RELAY }
+
+    private final boolean relay;
+    private final boolean restoring;
+
+    WirelessAdbSetup(boolean relay) {
+        this(relay, false);
+    }
+
+    WirelessAdbSetup(boolean relay, boolean restoring) {
+        this.relay = relay;
+        this.restoring = restoring;
+    }
 
     private boolean cancelled;
     private Closeable transport;
 
-    Selection authorize(Context context, String code, int pairingPort) throws Exception {
+    Selection authorize(Context context, String code, int pairingPort, int connectPort,
+                        Consumer<Stage> progress) throws Exception {
         if (Build.VERSION.SDK_INT < 30 || !"com.operit.powerfix".equals(context.getPackageName())
-                || code == null || !code.matches("[0-9]{6}") || pairingPort < 0 || pairingPort > 65535) {
+                || (code != null && !code.matches("[0-9]{6}")) || pairingPort < 0 || pairingPort > 65535
+                || connectPort < 0 || connectPort > 65535
+                || (restoring && (!relay || code != null || pairingPort != 0 || connectPort != 0))) {
             throw new IOException("Invalid local pairing request");
         }
-        PairIdentity identity = new PairIdentity();
-        pair(context, identity, code, pairingPort);
-        Endpoint connection = localEndpoint(context, AdbMdns.SERVICE_TYPE_TLS_CONNECT);
+        progress.accept(Stage.IDENTITY);
+        AdbIdentity identity = null;
+        if (AdbIdentity.saved(context)) {
+            try {
+                identity = AdbIdentity.load(context);
+            } catch (Exception unavailable) {
+                // Never replace a saved identity on failure to discover or reconnect.
+                if (code == null) throw unavailable;
+            }
+        }
+        if (code != null) {
+            if (identity == null) identity = AdbIdentity.create();
+            progress.accept(Stage.DISCOVER_PAIR);
+            Endpoint pairing = localEndpoint(context, AdbMdns.SERVICE_TYPE_TLS_PAIRING, pairingPort);
+            progress.accept(Stage.PAIR);
+            pair(identity, code, pairing);
+            // Pairing itself succeeded. A missed mDNS announcement must not lose that pairing.
+            progress.accept(Stage.SAVE);
+            identity.save(context);
+            log("identity", "SAVED");
+        } else if (identity == null) {
+            throw new IOException("Pairing required");
+        } else {
+            log("identity", "REUSED");
+        }
+        progress.accept(Stage.DISCOVER_CONNECT);
+        Endpoint connection = localEndpoint(context, AdbMdns.SERVICE_TYPE_TLS_CONNECT, connectPort);
+        progress.accept(Stage.CONNECT);
         log("connect", "BEGIN");
         try (AdbConnection shell = new AdbConnection.Builder()
                 .setHost(connection.address.getHostAddress()).setPort(connection.port)
-                .setPrivateKey(identity.key.getPrivate()).setCertificate(identity.certificate)
+                .setPrivateKey(identity.key).setCertificate(identity.certificate)
                 .setDeviceName("PowerFix").setApi(Build.VERSION.SDK_INT).build()) {
             attach(shell::abort);
             if (!shell.connect(6, TimeUnit.SECONDS, true)) {
                 throw new IOException("ADB connection failed");
             }
             log("connect", "OK");
+            if (restoring) {
+                // A background reconnect never grants permissions or changes assistant roles.
+                if (!RelayRestore.enabled(context)) throw new InterruptedException();
+                if (Maintenance.isEnabled(context)) resolvePowerConflict(context, shell);
+                return startRelay(context, shell, progress);
+            }
+            progress.accept(Stage.GRANT);
             if (!PowerFixSettings.hasPermission(context)) {
                 checkActive();
                 runSetupCommand(shell, GRANT);
@@ -78,38 +116,116 @@ final class WirelessAdbSetup {
             }
             log("grant", "OK");
             checkActive();
-            return chooseGoogleWhenNeeded(context, shell);
+            progress.accept(Stage.ASSISTANT);
+            Selection selected = chooseGoogleWhenNeeded(context, shell);
+            if (!canApply(selected)) return selected;
+            progress.accept(Stage.APPLY);
+            checkActive();
+            PowerFixSettings.apply(context);
+            resolvePowerConflict(context, shell);
+            log("apply", selected.name());
+            Maintenance.updateAlarm(context);
+            return relay ? startRelay(context, shell, progress) : selected;
         } finally {
             detach();
             log("transport_cleanup", "DONE");
         }
     }
 
-    private void pair(Context context, PairIdentity identity, String code, int pairingPort) throws Exception {
-        Endpoint endpoint = pairingPort == 0
-                ? localEndpoint(context, AdbMdns.SERVICE_TYPE_TLS_PAIRING)
-                : new Endpoint(InetAddress.getLoopbackAddress(), pairingPort);
-        for (int attempt = 1; attempt <= PAIRING_ATTEMPTS; attempt++) {
-            checkActive();
-            String step = "pair_" + attempt;
-            log(step, "BEGIN");
-            try (PairingConnectionCtx pairing = new PairingConnectionCtx(endpoint.address.getHostAddress(),
-                    endpoint.port, code.getBytes(StandardCharsets.US_ASCII), identity.key.getPrivate(),
-                    identity.certificate, "PowerFix")) {
-                attach(pairing::abort);
-                pairing.start();
-                log(step, "OK");
-                return;
-            } catch (IOException error) {
-                if (attempt == PAIRING_ATTEMPTS) {
-                    log(step, "FAILED");
-                    throw error;
-                }
-                log(step, "RETRY");
-            } finally {
-                detach();
-                log("pairing_cleanup", "DONE");
+    private void resolvePowerConflict(Context context, AdbConnection shell) throws InterruptedException {
+        if (!PowerFixSettings.hasXiaoAiConflict(context) || !PowerFixSettings.canChooseDefault(context)
+                || !PowerFixSettings.googleIsAvailable(context) || !PowerFixSettings.hasPermission(context)) return;
+        checkActive();
+        try {
+            // Some HyperOS builds reject writes to vendor System keys from an application UID.
+            // Only use a connection already requested by the user. Check both values again.
+            String result = runSetupCommand(shell,
+                    "if [ \"$(cmd settings --user 0 get secure assistant)\" = "
+                    + "com.google.android.googlequicksearchbox/com.google.android.voiceinteraction.GsaVoiceInteractionService ]"
+                    + " && [ \"$(cmd settings --user 0 get system long_press_power_key)\" = launch_voice_assistant ]; then "
+                    + "cmd settings --user 0 put system long_press_power_key none && "
+                    + "cmd settings --user 0 get system long_press_power_key; fi").trim();
+            log("xiaoai_key", "none".equals(result) ? "FIXED" : "UNCHANGED");
+            if ("none".equals(result) && !"5".equals(android.provider.Settings.Global.getString(
+                    context.getContentResolver(), PowerFixSettings.POWER_BUTTON))) {
+                PowerFixSettings.checkObservedSettings(context, "trigger=shortcut action=null");
             }
+        } catch (InterruptedException error) {
+            throw error;
+        } catch (Exception denied) {
+            log("xiaoai_key", "MANUAL");
+        }
+    }
+
+    static boolean canApply(Selection selected) {
+        return selected == Selection.CURRENT || selected == Selection.GOOGLE
+                || selected == Selection.GOOGLE_NOT_INSTALLED;
+    }
+
+    private Selection startRelay(Context context, AdbConnection shell, Consumer<Stage> progress) throws Exception {
+        progress.accept(Stage.RELAY);
+        checkActive();
+        if (!XiaoAiRelay.canStart(context)
+                || !PowerFixSettings.GOOGLE_PACKAGE.equals(runSetupCommand(shell, READ_ROLE).trim())) {
+            throw new IOException("Relay prerequisites not met");
+        }
+        checkActive();
+        String state = runSetupCommand(shell, XiaoAiRelay.command(context)).trim();
+        Selection outcome;
+        switch (state) {
+            case "RUNNING": outcome = Selection.RELAY; break;
+            case "WAITING":
+                outcome = warmDetector(context, shell) ? Selection.RELAY : Selection.WAITING_DETECTOR;
+                break;
+            case "OFF": outcome = Selection.DETECTOR_OFF; break;
+            default: throw new IOException("Relay did not confirm startup");
+        }
+        log("relay", outcome.name());
+        return outcome;
+    }
+
+    private boolean warmDetector(Context context, AdbConnection shell) throws InterruptedException {
+        checkActive();
+        // The exported wake-word service initializes Xiaomi's own application. Do not call
+        // private binder methods, change enrollment or start the protected microphone service.
+        try (DetectorBinding binding = new DetectorBinding(context)) {
+            if (!binding.connect()) {
+                log("detector", "UNAVAILABLE");
+                return false;
+            }
+            log("detector", "BOUND");
+        } catch (RuntimeException denied) {
+            log("detector", "RESTRICTED");
+            return false;
+        }
+        checkActive();
+        try {
+            String state = runSetupCommand(shell, "for i in 1 2 3 4; do sleep 0.5; "
+                    + "if dumpsys activity services com.miui.voicetrigger | grep -q -F "
+                    + "'u0 com.miui.voicetrigger/.VoiceTriggerService'; then echo READY; break; fi; done");
+            log("detector", "READY".equals(state.trim()) ? "READY" : "WAITING");
+            return "READY".equals(state.trim());
+        } catch (InterruptedException cancelled) {
+            throw cancelled;
+        } catch (Exception unavailable) {
+            log("detector", "CHECK_FAILED");
+            return false;
+        }
+    }
+
+    private void pair(AdbIdentity identity, String code, Endpoint endpoint) throws Exception {
+        checkActive();
+        log("pair", "BEGIN");
+        // A dismissed dialog or a rejected code needs fresh user input, not a replay.
+        try (PairingConnectionCtx pairing = new PairingConnectionCtx(endpoint.address.getHostAddress(),
+                endpoint.port, code.getBytes(StandardCharsets.US_ASCII), identity.key,
+                identity.certificate, "PowerFix")) {
+            attach(pairing::abort);
+            pairing.start();
+            log("pair", "OK");
+        } finally {
+            detach();
+            log("pairing_cleanup", "DONE");
         }
     }
 
@@ -150,8 +266,11 @@ final class WirelessAdbSetup {
         }
     }
 
-    private Endpoint localEndpoint(Context context, String serviceType) throws Exception {
+    private Endpoint localEndpoint(Context context, String serviceType, int manualPort) throws Exception {
         checkActive();
+        if (manualPort != 0) {
+            return new Endpoint(InetAddress.getLoopbackAddress(), manualPort);
+        }
         log("discover " + serviceType, "BEGIN");
         ArrayBlockingQueue<Endpoint> endpoints = new ArrayBlockingQueue<>(1);
         AdbMdns discovery = new AdbMdns(context, serviceType, (address, port) -> {
@@ -161,7 +280,10 @@ final class WirelessAdbSetup {
         });
         try {
             discovery.start();
-            Endpoint endpoint = endpoints.poll(9, TimeUnit.SECONDS);
+            // One user action can open Settings and wait for the local TLS service to appear.
+            int seconds = !restoring && AdbMdns.SERVICE_TYPE_TLS_CONNECT.equals(serviceType)
+                    && PairingPanel.wirelessOff(context) ? 55 : 9;
+            Endpoint endpoint = endpoints.poll(seconds, TimeUnit.SECONDS);
             if (endpoint == null || !isLocal(endpoint.address)) {
                 throw new IOException("Local Android wireless debugging service was not found");
             }
@@ -171,6 +293,34 @@ final class WirelessAdbSetup {
             discovery.stop();
             log("discovery_cleanup", "DONE");
         }
+    }
+
+    // No command or endpoint is accepted from the conversation.
+    String bridgeDisplay(Context context) throws Exception {
+        return localRead(context,false);
+    }
+
+    // Invoked only from the phone's own permission check. Not an MCP action.
+    String wakePermissions(Context context) throws Exception {
+        if (!XiaoAiRelay.supported() || !PowerFixSettings.canChooseDefault(context))
+            throw new IOException("Unsupported permission mapping");
+        return localRead(context,true);
+    }
+
+    private String localRead(Context context,boolean permissions) throws Exception {
+        if (Build.VERSION.SDK_INT < 30 || PairingPanel.wirelessOff(context)
+                || !AdbIdentity.saved(context)) throw new IOException("ADB unavailable");
+        AdbIdentity id = AdbIdentity.load(context);
+        Endpoint ep = localEndpoint(context, AdbMdns.SERVICE_TYPE_TLS_CONNECT, 0);
+        try (AdbConnection shell = new AdbConnection.Builder().setHost(ep.address.getHostAddress())
+                .setPort(ep.port).setPrivateKey(id.key).setCertificate(id.certificate)
+                .setDeviceName("PowerFix").setApi(Build.VERSION.SDK_INT).build()) {
+            attach(shell::abort);
+            if (!shell.connect(6, TimeUnit.SECONDS, true)) throw new IOException("ADB unavailable");
+            checkActive();
+            if(!permissions) return runSetupCommand(shell,"wm size && wm density").trim();
+            return runSetupCommand(shell,WakePermissionRules.COMMAND).trim();
+        } finally { detach(); }
     }
 
     private static boolean isLocal(InetAddress address) {
@@ -267,21 +417,4 @@ final class WirelessAdbSetup {
         }
     }
 
-    private static final class PairIdentity {
-        private final KeyPair key;
-        private final Certificate certificate;
-
-        PairIdentity() throws Exception {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-            generator.initialize(2048);
-            key = generator.generateKeyPair();
-            X500Name name = new X500Name("CN=PowerFix");
-            long now = System.currentTimeMillis();
-            JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(name,
-                    new BigInteger(128, new SecureRandom()).setBit(127),
-                    new Date(now - 60_000), new Date(now + 86_400_000), name, key.getPublic());
-            certificate = new JcaX509CertificateConverter().getCertificate(builder.build(
-                    new JcaContentSignerBuilder("SHA256withRSA").build(key.getPrivate())));
-        }
-    }
 }

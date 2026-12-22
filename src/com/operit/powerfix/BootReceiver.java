@@ -24,6 +24,7 @@ public final class BootReceiver extends BroadcastReceiver {
                     if (Maintenance.isEnabled(context)) {
                         PowerFixSettings.onSystemEvent(context, source);
                     }
+                    RelayRestore.schedule(context);
                 } catch (RuntimeException error) {
                     Log.e(PowerFixSettings.TAG, "[reset] " + source + " step=handle result=FAILED", error);
                 } finally {

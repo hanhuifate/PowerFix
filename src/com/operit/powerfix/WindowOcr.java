@@ -1,0 +1,129 @@
+package com.operit.powerfix;
+
+import android.content.Context;
+import android.graphics.*;
+import android.os.*;
+import com.googlecode.tesseract.android.*;
+import java.io.*;
+import java.util.*;
+import org.json.*;
+
+/** Android 14+ single-window OCR. Never capture the display, store an image or send pixels. */
+final class WindowOcr {
+    static final class Page {
+        final String app, revision=UUID.randomUUID().toString();
+        final int window;
+        final long time=SystemClock.elapsedRealtime();
+        final List<Rect> boxes=new ArrayList<>();
+        final JSONArray words=new JSONArray();
+        Page(String app,int window) { this.app=app; this.window=window; }
+        JSONObject answer() throws JSONException {
+            return new JSONObject().put("app",app).put("revision",revision).put("words",words);
+        }
+    }
+    private static void data(Context c,String name) throws IOException {
+        String path="tessdata/"+name+".traineddata";
+        File dest=new File(c.getNoBackupFilesDir(),path);
+        if(dest.isFile() && dest.length()>0) return;
+        dest.getParentFile().mkdirs();
+        File tmp=new File(dest.getPath()+".part");
+        try(InputStream in=c.getAssets().open(path); FileOutputStream out=new FileOutputStream(tmp)) {
+            byte[] buffer=new byte[65536];
+            for(int n;(n=in.read(buffer))!=-1;) out.write(buffer,0,n);
+        }
+        if(!tmp.renameTo(dest)) throw new IOException();
+    }
+    static Page recognize(Context c,Bitmap image,String app,int window) throws Exception {
+        boolean calc="com.miui.calculator".equals(app);
+        data(c,"eng");
+        if(!calc) data(c,"chi_sim");
+        Page page=new Page(app,window);
+        TessBaseAPI api=new TessBaseAPI();
+        try {
+            if (!api.init(c.getNoBackupFilesDir().getAbsolutePath(),calc?"eng":"chi_sim+eng",1))
+                throw new IOException("init");
+            api.setPageSegMode(11);
+            api.setImage(image);
+            String all=api.getUTF8Text();
+            if (all==null || BridgeRules.privateView(all) || BridgeRules.checkout(all)
+                    || all.matches("(?is).*(密码|验证码|收货地址|付款|银行卡|账号登录|短信验证|password|verification code|payment).*"))
+                throw new SecurityException();
+            ResultIterator it=api.getResultIterator();
+            if(it!=null) try {
+                it.begin();
+                do {
+                    String word=it.getUTF8Text(3);
+                    if(word==null || word.trim().isEmpty() || it.confidence(3)<40) continue;
+                    add(page,word.trim(),it.getBoundingRect(3),it.confidence(3),calc);
+                } while(page.words.length()<120 && it.next(3));
+            } finally {it.delete();}
+            if(calc) calculatorDigits(api,image,page);
+            return page;
+        } finally { api.recycle(); }
+    }
+    // Sparse text mode sometimes misses isolated digits. Recognize individual connected
+    // components too. The boxes come from the image, never from fixed keypad coordinates.
+    private static void calculatorDigits(TessBaseAPI api,Bitmap image,Page page) throws Exception {
+        int w=image.getWidth(),h=image.getHeight();
+        if ((long)w*h>6000000) return;
+        int[] row=new int[w];
+        boolean[] ink=new boolean[w*h];
+        int[] queue=new int[Math.max(1,w*h/24)];
+        for(int y=h/3;y<h-h/24;y++){
+            image.getPixels(row,0,w,0,y,w,1);
+            for(int x=1;x<w-1;x++){
+                int color=row[x],r=Color.red(color),g=Color.green(color),b=Color.blue(color);
+                ink[y*w+x]=(Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))<38) &&
+                        Math.abs(g-Color.green(row[0]))>120;
+            }
+        }
+        api.setPageSegMode(10);
+        api.setVariable("tessedit_char_whitelist","0123456789");
+        int attempts=0;
+        for(int i=w;i<ink.length-w && attempts<28 && page.words.length()<120;i++) {
+            if(!ink[i]) continue;
+            int start=0,end=1;
+            queue[0]=i;ink[i]=false;
+            Rect b=new Rect(i%w,i/w,i%w+1,i/w+1);
+            while(start<end) {
+                int j=queue[start++];
+                b.union(j%w,j/w);
+                for(int d=0;d<4;d++) {
+                    int k=j+(d==0?1:d==1?-1:d==2?w:-w);
+                    if(k>0 && k<ink.length && ink[k] && end<queue.length) {ink[k]=false;queue[end++]=k;}
+                }
+            }
+            if(b.height()<w/32 || b.height()>w/8 || b.width()<w/90 || b.width()>w/9 || b.width()>b.height()*1.1) continue;
+            attempts++;
+            int pad=Math.max(8,b.height()/4);
+            Bitmap glyph=Bitmap.createBitmap(b.width()+2*pad,b.height()+2*pad,Bitmap.Config.ARGB_8888);
+            try {
+                glyph.eraseColor(Color.WHITE);
+                for(int q=0;q<end;q++) glyph.setPixel(queue[q]%w-b.left+pad,queue[q]/w-b.top+pad,Color.BLACK);
+                api.setImage(glyph);
+                String digit=api.getUTF8Text();
+                if(digit!=null && digit.trim().matches("[0-9]")) add(page,digit.trim(),b,api.meanConfidence(),true);
+            } finally {glyph.recycle();}
+        }
+    }
+    private static void add(Page p,String label,Rect b,float confidence,boolean calc) throws JSONException {
+        if (b==null || b.isEmpty() || confidence<40 || p.words.length()>=120) return;
+        for(int i=0;i<p.boxes.size();i++) if(p.boxes.get(i).contains(b.centerX(),b.centerY())) return;
+        boolean allow=confidence>=65 && (calc ? label.matches("[0-9]") : label.matches("搜索|查找|返回|下一页|上一页|详情|Search|Back|Next"));
+        p.words.put(new JSONObject().put("id",p.boxes.size()).put("label",label.substring(0,Math.min(label.length(),64)))
+                .put("box",new JSONArray(Arrays.asList(b.left,b.top,b.right,b.bottom))).put("click",allow));
+        p.boxes.add(b);
+    }
+    static Rect match(Page original,int id,Page now) throws Exception {
+        if (id<0 || id>=original.boxes.size() || original.window!=now.window || !original.app.equals(now.app)
+                || SystemClock.elapsedRealtime()-original.time>90000) throw new SecurityException();
+        JSONObject old=original.words.getJSONObject(id);
+        if(!old.getBoolean("click")) throw new SecurityException();
+        for(int i=0;i<now.boxes.size();i++) {
+            JSONObject candidate=now.words.getJSONObject(i);
+            if(candidate.getBoolean("click") && old.getString("label").equals(candidate.getString("label"))
+                    && original.boxes.get(id).equals(now.boxes.get(i))) return now.boxes.get(i);
+        }
+        throw new SecurityException();
+    }
+}

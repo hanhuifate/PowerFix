@@ -1,6 +1,7 @@
 package com.operit.powerfix;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -13,6 +14,7 @@ import android.view.accessibility.AccessibilityEvent;
 public final class AssistantAccessibilityService extends AccessibilityService {
     private static final String SOURCE = "trigger=accessibility action=null";
     private final SettingsObserver observer = new SettingsObserver(this);
+    private final WakeFeedback feedback = new WakeFeedback();
     private SharedPreferences preferences;
     private boolean watchingScreen;
 
@@ -20,6 +22,8 @@ public final class AssistantAccessibilityService extends AccessibilityService {
         if (Maintenance.ENABLED.equals(key)) {
             updateWatch();
             check(SOURCE);
+        } else if (WakeFeedback.ENABLED.equals(key)) {
+            updateFeedback();
         }
     };
 
@@ -29,9 +33,10 @@ public final class AssistantAccessibilityService extends AccessibilityService {
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                 observer.stop();
-            } else if ((Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action))
-                    && observer.update()) {
-                check("trigger=accessibility action=" + action);
+            } else if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)
+                    || Intent.ACTION_USER_UNLOCKED.equals(action)) {
+                if (observer.update()) check("trigger=accessibility action=" + action);
+                if (!Intent.ACTION_SCREEN_ON.equals(action)) RelayRestore.schedule(getApplicationContext());
             }
         }
     };
@@ -44,10 +49,12 @@ public final class AssistantAccessibilityService extends AccessibilityService {
             preferences.registerOnSharedPreferenceChangeListener(listener);
         }
         Log.i(PowerFixSettings.TAG, "[reset] " + SOURCE + " step=connected");
+        updateFeedback();
         updateWatch();
         check(SOURCE);
         try {
             Maintenance.updateAlarm(this);
+            RelayRestore.schedule(getApplicationContext());
         } catch (RuntimeException error) {
             Log.e(PowerFixSettings.TAG, "[reset] " + SOURCE + " step=schedule result=FAILED", error);
         }
@@ -62,6 +69,7 @@ public final class AssistantAccessibilityService extends AccessibilityService {
             IntentFilter events = new IntentFilter(Intent.ACTION_SCREEN_ON);
             events.addAction(Intent.ACTION_SCREEN_OFF);
             events.addAction(Intent.ACTION_USER_PRESENT);
+            events.addAction(Intent.ACTION_USER_UNLOCKED);
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(screenEvents, events, Context.RECEIVER_EXPORTED);
             } else {
@@ -86,8 +94,20 @@ public final class AssistantAccessibilityService extends AccessibilityService {
         }
     }
 
+    private void updateFeedback() {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info == null) {
+            return;
+        }
+        info.packageNames = new String[]{PowerFixSettings.GOOGLE_PACKAGE};
+        info.eventTypes = WakeFeedback.enabled(this) ? AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED : 0;
+        setServiceInfo(info);
+    }
+
     @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) { }
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        feedback.onWindow(this, event);
+    }
 
     @Override
     public void onInterrupt() { }

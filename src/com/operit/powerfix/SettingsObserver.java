@@ -12,11 +12,17 @@ import android.util.Log;
 
 final class SettingsObserver {
     private final Context context;
+    private final Runnable onChecked;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ContentObserver observer;
 
     SettingsObserver(Context context) {
+        this(context, null);
+    }
+
+    SettingsObserver(Context context, Runnable onChecked) {
         this.context = context;
+        this.onChecked = onChecked;
     }
 
     private boolean canObserve() {
@@ -38,6 +44,9 @@ final class SettingsObserver {
             public void onChange(boolean selfChange) {
                 if (observer == this && canObserve()) {
                     PowerFixSettings.checkObservedSettings(context, PowerFixSettings.OBSERVE_SOURCE);
+                    if (onChecked != null) {
+                        onChecked.run();
+                    }
                 }
             }
         };
@@ -47,6 +56,15 @@ final class SettingsObserver {
                     false, observer);
             resolver.registerContentObserver(Settings.Global.getUriFor(PowerFixSettings.POWER_BUTTON),
                     false, observer);
+            if (PowerFixSettings.isHyperOs()) {
+                try {
+                    resolver.registerContentObserver(Settings.System.getUriFor(PowerFixSettings.XIAOAI_KEY),
+                            false, observer);
+                    resolver.registerContentObserver(Settings.Secure.getUriFor("assistant"), false, observer);
+                } catch (SecurityException restricted) {
+                    Log.w(PowerFixSettings.TAG, "step=xiaoai_key result=OBSERVE_RESTRICTED");
+                }
+            }
         } catch (RuntimeException error) {
             stop();
             Log.e(PowerFixSettings.TAG, "[reset] " + PowerFixSettings.OBSERVE_SOURCE

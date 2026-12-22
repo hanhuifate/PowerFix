@@ -1,104 +1,59 @@
-# PowerFix 2.1
+# PowerFix 3.5.3
 
-[下载最新公开稳定版](https://github.com/hanhuifate/PowerFix/releases/latest)。
+让 Android 长按电源键唤起默认数字助理。在支持的 HyperOS 设备上，还可以把「小爱同学」转给 Gemini。想让 Gemini 读屏和操作应用时，再配置手机 MCP。
 
-[下载 v2.0 预发布通用 APK](https://github.com/hanhuifate/PowerFix/releases/tag/v2.0)。
+**[下载 v3.5.3 APK](https://github.com/hanhuifate/PowerFix/releases/download/v3.5.3/PowerFix-v3.5.3.apk)** · [使用指南](docs/usage.md) · [手机 MCP 配置](phone-bridge/README.md) · [本版变化](docs/release-v3.5.3.md) · [最新稳定版](https://github.com/hanhuifate/PowerFix/releases/latest)
 
-v1.9.1 在默认密度和高分辨率下都使用 Gemini 主题图标，并为圆形图标入口使用同一资源。在 Redmi K80 上，重新加载 HyperOS 的应用信息进程后，已确认应用信息页显示新图标。
+## 需要开哪些权限
 
-## 权限说明
+按用途选择即可。Google 和 PowerFix 各有自己的权限页，「助手修复」与「手机控制」也是两个独立的无障碍服务。
 
-| 权限或系统设置 | 用法 |
-| --- | --- |
-| `WRITE_SECURE_SETTINGS` | 自动修复所需。PowerFix 用它写入语音助手服务和长按电源键设置。已有授权的同签名升级通常会保留授权。 |
-| 无线调试与网络访问 | 首次授权时，手机内配对使用 Android 无线调试的六位码。网络权限用于发现并连接本机的配对服务。授权成功后可以关闭无线调试，日常修复使用 Android Settings API。 |
-| `RECEIVE_BOOT_COMPLETED` | 接收 Android 开机广播，检查设置并安排补查。系统根据应用清单授予，无需手动配置。 |
-| HyperOS 后台自启动 | 希望手机重启后自动检查时，从 PowerFix 的「自动修复」点「打开后台自启动设置」，在系统列表允许 PowerFix。 |
-| 无障碍服务 | 进阶选项，按需开启。亮屏解锁时监听设置变化并即时修复，息屏暂停监听。服务无需读取屏幕内容、接收窗口事件或操作界面。 |
+| 想做什么 | 给谁开、在哪里开 | 什么时候可以跳过 |
+| --- | --- | --- |
+| 长按电源键唤醒 Gemini | 选 Google 为默认数字助理。在 PowerFix 点「应用设置」，按提示授予设置写入权限 `WRITE_SECURE_SETTINGS` | 已授权且默认助理正确时，无需反复配对。无需开启无障碍 |
+| 开机后自动修复 | PowerFix → 助手唤醒 → 后台维护 → 允许后台自启动，在系统列表允许 **PowerFix** | 只手动应用设置时可跳过 |
+| 即时修复、唤醒轻振 | 进阶选项 → **PowerFix 助手修复**，按需在系统无障碍中开启 | 普通自动修复和 MCP 均可独立使用 |
+| 小爱语音转接 | 开启小爱原生语音唤醒，完成 PowerFix 本机无线配对，勾选「小爱转接」并应用 | 只用电源键时可跳过。PowerFix 不录音 |
+| 锁屏显示 Gemini | HyperOS 给 **Google** 允许「锁屏显示」，再在 Gemini 设置开启「在锁屏状态下使用 Gemini」 | 只在解锁后使用时可跳过 |
+| 定闹钟、开手电筒、调音量、打开 App | 在 Gemini 手机端关联「设备助手」。手电筒和音量还需要 Google 为默认数字助理 | 无需 PowerFix 手机控制或 MCP |
+| 读通知、按姓名拨号 | 分别给 **Google** 开通知访问，或电话和通讯录权限 | 只用唤醒或 MCP 时无需开启。导入联系人另需授权 PowerFix |
+| MCP 读屏和操作 | 系统无障碍开启 **PowerFix 手机控制**。HyperOS 切换应用还要给 **PowerFix** 允许「后台弹出界面」 | 只有跨应用读屏和操作才需要。普通 MCP 无需无线调试、Root 或 Shizuku |
 
-## 首次使用
+在「助手唤醒 → 唤醒权限检查」可进入对应应用的权限页。**Google 的后台弹出权限用于显示助手，PowerFix 的同名权限用于 MCP 打开其他应用。** 灰色小勾表示已核实，显示「去核对」时请打开系统页面确认。[完整权限说明与撤销方法](docs/usage.md#权限说明)
 
-1. 确认已安装并启用 Google 应用。也可以先在系统里选好自己要用的助理。
-2. 在 Android 11 及以上的手机开启开发者选项和无线调试。打开 PowerFix，点「打开无线调试设置」。
-3. 用分屏同时打开设置与 PowerFix。在系统无线调试页面打开配对码弹窗，在 PowerFix 内填写六位码并提交。
-4. 没选默认助理或仍是小爱时，PowerFix 会为手机主用户设置并核对 Google 的默认助理角色。成功后试一次长按电源键。已有授权且已选助理的设备可直接点「应用设置」。
+## 第一次设置唤醒
 
-Android 7 到 10 可以通过已授权的电脑 ADB 授予设置写入权限，然后在手机上打开 PowerFix 点「应用设置」。
+1. 安装 APK，打开 PowerFix。小米、Redmi 用户先**关闭「长按电源键唤醒小爱」**，避免抢占长按动作。想用小爱转接，请保留小爱的「语音唤醒」。
+2. 点「应用设置」。如需授权，Android 11 及以上连上可信 Wi-Fi，允许配对通知，在无线调试页点「使用配对码配对设备」。保持弹窗打开，下拉展开 PowerFix 通知，输入六位码并发送。完成后自动应用，可关闭无线调试。
+3. 先在亮屏解锁时长按电源键。确认能唤起后，再按需配置[息屏唤醒](docs/usage.md#息屏唤醒)或[小爱语音转接](docs/usage.md#用小爱同学唤起-gemini)。息屏补救针对 Redmi K80（zorn、Android 17），其他机型请以应用提供的选项为准。
 
-```sh
-adb shell pm grant com.operit.powerfix android.permission.WRITE_SECURE_SETTINGS
-```
+小爱转接脚本重启后需要重新启动。「重启后自动恢复转接」会在首次解锁并接入可信 Wi-Fi 后尝试临时开启无线调试。手机 MCP 的「重启解锁后恢复」单独配置，使用固定域名，普通屏幕操作无需 ADB。[配对、电脑授权与重启排障](docs/usage.md#首次使用)
 
-## v2.1 自动修复
+## 连接 Gemini 和手机 MCP
 
-- 常规模式保持 PowerFix 的「自动修复」开启。HyperOS 上使用「打开后台自启动设置」进入系统页面，允许 PowerFix 接收开机广播。约 15 分钟的补查由系统闹钟调度。
-- 如需亮屏时即时修复，展开「进阶选项」，点「打开无障碍设置」，然后在系统列表开启「PowerFix 助手修复」。系统绑定时检查一次助手配置。服务无需读取屏幕内容、接收窗口事件或操作界面。[Android 无障碍服务](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService)
-- 亮屏且已解锁时监听两项设置。语音服务为空且目标助理的语音服务可用时才写回，电源键偏离 `5` 时才修正。息屏注销监听，解锁后重新注册。关闭「自动修复」会撤销监听和补查闹钟。
-- 系统投递开机、解锁或应用更新广播后，PowerFix 校验助手设置，提交必要的写入后结束广播任务。`LOCKED_BOOT_COMPLETED` 可在首次解锁之前触发。首次授权保留时，此流程直接访问 Settings API，关掉无线调试也能工作。[Android 开机广播](https://developer.android.com/privacy-and-security/direct-boot)
-- 一条约 15 分钟的非精确闹钟提供低频补查。Android 可能在 Doze、后台受限等情况下推迟闹钟，部分系统也会限制清单中的解锁广播。配置恰好在两次触发之间丢失时，恢复可能延后。[Android 闹钟调度](https://developer.android.com/develop/background-work/services/alarms) [Android 广播限制](https://developer.android.com/develop/background-work/background-tasks/broadcasts/broadcast-exceptions)
-- 应用没有前台服务和通知，设置界面从最近任务排除。无障碍服务会显示在系统设置中，绑定期间系统可能保留 PowerFix 进程。强行停止后，可在无障碍设置中核对服务状态。
-- `adb logcat -s PowerFix:*` 可查看 `trigger=accessibility|boot|unlock|install|alarm|resume|observe`。广播完成时记录 `elapsed_ms`，写入确认后记录 `result=FIXED`。
+1. **手机端**　打开「扩展功能」，展开最下方默认收起的「手机 MCP」。开启「PowerFix 手机控制」，在系统无障碍中允许同名服务。HyperOS 用户核对上表的后台弹出权限。
+2. **先试计算器**　选择「临时隧道」「逐次确认」「10 分钟」。展开「应用范围与高级选项」，核对列表，首次建议只保留计算器。点「启动手机 MCP」并确认，等上线后点「复制 Gemini 连接地址」。
+3. **网页版**　在 [Gemini](https://gemini.google.com/) 打开「设置 → 关联应用 → 添加自定义应用」，粘贴完整地址并连接。**用鼠标左键点击「可执行操作」，改为「允许」。** 手机上的逐次确认仍然有效。入口和账号条件见[接入指南](phone-bridge/README.md#先检查-gemini-入口)。
+4. **验证和断开**　手机亮屏解锁，在新对话选择 `@PowerFix Phone Bridge`，发送「打开计算器，点一次数字 7，再读屏确认」。用完点「立即断开」。折叠面板不会断开。
 
-## v2.0 亮屏守护记录
+**连接地址含密钥。** 只粘贴到连接器设置，不要放进对话、截图或公开仓库。「自动放行」允许持有地址的人在手机解锁时直接操作授权范围内的应用，包括加购和进入结算页。下单和付款需本人接手。Android 14 及以上在控件不可用时可自动使用本机 OCR，截图留在手机，识别出的文字和位置会交给连接方。
 
-- 「亮屏守护」默认开启。获得系统设置写入权限后，PowerFix 启动一个独立的前台服务，服务通知静音并显示「守护中」。关闭开关会停止服务和屏幕事件监听。
-- 亮屏且已解锁时先检查一次，然后每 8 秒检查。通过 Settings API 读取语音助手服务和长按电源键配置。服务值为空时才写入当前默认助理，电源键值偏离 5 时才修正。锁屏或息屏会撤销后续轮询，解锁重新开始。轮询器没有网络请求和唤醒锁。
-- 开机、解锁与应用更新的广播路径仍可检查设置，并尝试启动守护。系统或 ROM 可能拦截后台启动前台服务。手动打开 PowerFix 后会再尝试启动。条件确实满足时，v1.9 的异常会话保护与恢复机制仍在。
-- `adb logcat -s PowerFix:*` 可查看 `trigger=boot|unlock|install|resume|poll`。广播记录系统实际传入的 `action`，界面恢复和轮询记录 `action=null`。实际写入并核对成功后才记录 `result=FIXED`。
+[固定域名与重启恢复](phone-bridge/README.md#固定域名与重启恢复) · [自建中转](phone-bridge/README.md#自建-https-中转) · [连接失败与 404](phone-bridge/README.md#示例与排障)
 
-在 Redmi K80 上已通过无线 ADB 覆盖安装，确认前台守护已启动并完成首轮检查。完整真机三轮、上滑清理、长按唤起和耗电验收仍待完成。
+## 安装与更新
 
-Android 14 模拟器三轮清空后的恢复时间为 6.818、7.154 和 7.036 秒。每轮息屏 30 秒均无轮询日志，进程 CPU 增量为 20、0 和 0 毫秒。连续亮屏一小时，守护进程平均占单核约 0.0053%，PSS 为 6.94 MiB，BatteryStats 记录了 192 毫秒 UID CPU 增量，高于 100 毫秒目标。
-
-### 强行停止与上滑清理
-
-force-stop 之后应用无法自愈。HyperOS 上滑清理若让包进入 `stopped=true`，也会出现同样情况。手动打开一次 PowerFix 即可重新启动守护。
-
-## HyperOS 上切换应用后唤不出 Gemini
-
-### 原因
-
-在 Redmi K80（HyperOS 4.0.3.0）上复现时，HyperOS 的后台省电策略冻结了 Google 的语音助手进程。一次故障中，系统在冻结后约 35 毫秒收到了电源键长按请求，追踪里没看到 Google 收到正常唤出浮窗时的 Binder 调用。
-
-把 Google 的省电策略设为「无限制」后，K80 的系统日志显示该应用被排除在这项限制之外。如果助手已经被冻结，重新绑定可以恢复当前会话。
-
-### 修复步骤
-
-1. 在 PowerFix 的「HyperOS 助手修复」中打开 Google 应用信息，进入「省电策略」并选择「无限制」。
-2. 如果助理配置留空，可以在 PowerFix 点「应用设置」直接恢复，然后长按电源键验证。
-
-## v1.9 开机与解锁恢复
-
-- **广播与活动日志。** 接收入口原样记录 Intent 的 `action` 与 `component`。应用界面恢复时记录 `trigger=activity_resume`，手动应用和一次性恢复闹钟也使用各自的 `trigger`。Android 15 及以上在应用解除强停时也可能向该应用投递 `BOOT_COMPLETED`。[Android Intent 文档](https://developer.android.com/reference/android/content/Intent#ACTION_BOOT_COMPLETED)
-- **正常解锁保留现有绑定。** 收到启动、解锁或自身更新广播时校验电源键和语音助理。配置正确时保留原值。服务值为空或偏离默认助理时直接写回并校验，始终尊重当前默认助理。v1.8 收到符合条件的广播后会解除正常绑定约 2.5 秒，期间立即长按可能唤不起助理。
-- **仅在有明确异常证据时重绑。** PowerFix 需要查到近期 `:search` 或 `:interactor` 退出记录、该进程尚未恢复、Google 当前活动会话仍绑定，才备份并短暂解除绑定。会话的 `mShown` 和关闭浮窗动作均不参与判断。系统拒绝提供诊断或证据不齐时保留绑定。允许设备上的 shell 另外为 PowerFix 授予 `android.permission.DUMP` 和 `android.permission.PACKAGE_USAGE_STATS` 后，可使用系统允许的这条诊断路径。常规设置修复只需 `WRITE_SECURE_SETTINGS`。
-- **保留异常恢复。** 重绑前先持久化原值，正常约 2.5 秒后回写。写回失败时重试，最后尝试备份。进程中断时，一次性恢复广播或下次运行可读取备份。系统可能延迟恢复广播。
-- **系统广播有投递条件。** Android 会限制后台应用通过清单接收普通解锁广播。日志记录系统实际投递的事件。[Android 后台广播限制](https://developer.android.com/develop/background-work/background-tasks/broadcasts/broadcast-exceptions)
-
-### v1.9 R10 无线配对
-
-用户提交配对码后才临时调用 `startForeground`。成功、失败或超时时调用 `stopForeground` 与 `stopSelf`，并释放发现回调、连接和配对上下文。全流程限时 75 秒，配对连接失败最多重试两次。应用没有申请 `WAKE_LOCK`，也没有获取 `PARTIAL_WAKE_LOCK`。v1.8 在 Android 14 模拟器验证过成功、失败和超时退出，v1.9 沿用该实现，K80 上的新配对流程尚未实测。
-
-### 排障日志
-
-`adb logcat -s PowerFix:*` 中，`[reset]` 记录接收来源、配置检查、直接修复、备份与回写，`[adb-setup]` 记录配对及退出。配置正确时会记录 `OK_ALREADY_SET`，空值直修会记录 `DIRECT`。
-
-### v1.9 设备验收
-
-Redmi K80、HyperOS 4.0、Android 17 上，本机签名测试包完成了三轮锁屏约 5 秒、解锁后模拟长按。三轮均弹出 Gemini，长按命令发出到检测到浮窗为 985、968、1000 毫秒，包含 720 毫秒的按键时长。每轮结束时，语音助手服务均保持 Google，电源键设置均为 5。系统也记录了三轮 `USER_PRESENT` 被后台执行策略拦截，应用未收到这三次广播。
-
-强停后锁屏约 7 秒再解锁，两个设置值仍正确，应用保持强停。重新打开应用时，K80 实际传入 `BOOT_COMPLETED`，日志原样记录，19 毫秒内完成校验。Android 14 模拟器另通过了三轮定向广播接收和空值直修测试。K80 尚未复现 Google 进程退出且会话仍绑定的场景。
+下载发布页里的 `PowerFix-v3.5.3.apk` 即可，同签名直接覆盖。已有用户可在「扩展功能 → 检查更新」查询 GitHub 稳定版。系统安装确认由本人完成。升级后若旧连接仍按原权限运行，先断开再核对范围并重新确认。[更新与签名说明](docs/usage.md#检查更新)
 
 ## 构建
 
-Windows 上使用 Python 3.9+、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.1。
+首次构建会按 tunnel_lib.py 中的版本下载并核对两个架构的 cloudflared 包，也可预先放在 third_party/cloudflared/。Windows 上使用 Python 3.9+、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.1。
 
 ```powershell
-python build.py --sdk 'D:\Android' --output 'PowerFix-unsigned.apk'
+python build.py --test --sdk 'D:\Android' --output 'PowerFix-unsigned.apk'
 ```
 
 该命令输出已对齐的未签名 APK。覆盖安装要求签名证书与手机上已安装的版本一致。签名密钥与密码由本机另行提供。
 
-v2.1、本仓库 v2.0 预发布包与使用新发布证书的 v1.9.1 采用同一签名，证书 SHA-256 指纹为 `660e10bd7861776179393037c8703e93ed61a7f7f53c55d427958a7fc71b31b9`。已装不同证书的旧发布版或调试版时，需要先卸载旧版，再全新安装并重新授权。
+v2.0 至 v3.5.3 与使用新发布证书的 v1.9.1 采用同一签名，证书 SHA-256 指纹为 `660e10bd7861776179393037c8703e93ed61a7f7f53c55d427958a7fc71b31b9`。不同签名的版本无法直接覆盖。
 
-PowerFix 使用 Android 自带的无线配对授权，配对密钥仅保存在内存。连接只接受本机地址。配对会授予 PowerFix 自身 `WRITE_SECURE_SETTINGS`，并在符合条件时通过 Android 角色服务设置 Google 助理。应用会核对默认助理和电源键设置。
+PowerFix 使用 Android 自带的无线配对授权，配对身份由 Android 密钥库加密保存，连接完成后关闭 ADB 会话。连接只接受本机地址。配对会授予 PowerFix 自身 `WRITE_SECURE_SETTINGS`，并在符合条件时通过 Android 角色服务设置 Google 助理。应用会核对默认助理和电源键设置。

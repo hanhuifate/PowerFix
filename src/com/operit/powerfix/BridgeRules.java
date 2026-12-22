@@ -1,0 +1,78 @@
+package com.operit.powerfix;
+import java.net.URI;
+import java.util.*;
+
+final class BridgeRules {
+    static boolean connected(boolean keep, long age, boolean unlocked) {
+        return keep || (unlocked && age >= 0 && age < 600_000);
+    }
+    static boolean mayAct(boolean connected, boolean unlocked, boolean enabled,
+                          boolean auto, boolean approved) {
+        return connected && unlocked && enabled && (auto || approved);
+    }
+    static boolean validHost(String host) {
+        return host != null && host.length() < 254
+                && host.matches("([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}");
+    }
+    static boolean allowed(String pkg) {
+        return pkg != null && pkg.matches("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+")
+                && !pkg.toLowerCase(Locale.ROOT).matches(".*(powerfix|permissioncontroller|settings|systemui|securitycenter|packageinstaller|credential|keyguard|password|bank|wallet|pay|authenticator|inputmethod|quicksearchbox|apps\\.bard|launcher|keychain|keystore|packageinstaller|biometric|autofill|incallui|contacts|dialer|android\\.phone|android\\.mms|authmanager|lockscreen|com\\.miui\\.home).*");
+    }
+    // Exclude common private and administrative apps from bulk approval.
+    static boolean bulk(String pkg,String label) {
+        return allowed(pkg) && !(pkg+" "+label).toLowerCase(Locale.ROOT).matches(
+                "(?s).*(银行|钱包|证券|理财|借款|金融|交易所|信贷|借贷|基金|股票|支付|信用卡|保险|认证器|令牌|密码|密钥|安全中心|远程控制|终端|"
+                +"finance|banking|crypto|vault|authenticat|passkey|keepass|bitwarden|1password|termux|shizuku|remotecontrol|"
+                +"anydesk|teamviewer|binance|coinbase|okx|icbc|cmbchina|ccbft|chinastock|unionpay|jingdong.jr|jd.jrapp).*");
+    }
+    static boolean ocrEligible(String pkg,String label) {
+        return bulk(pkg,label) && !(pkg+" "+label).toLowerCase(Locale.ROOT).matches(
+                "(?s).*(银行|钱包|证券|理财|借款|金融|交易所|认证|令牌|密码|密钥|安全中心|文件管理|相册|通讯录|邮箱|短信|微信|设置|远程控制|终端|"
+                +"finance|crypto|vault|authenticat|passkey|keepass|bitwarden|1password|proton|termux|shizuku|adb|remotecontrol|"
+                +"anydesk|teamviewer|filemanager|documentsui|gallery|photos|messaging|tencent\\.mm|tencent\\.mobileqq|telegram|whatsapp|signal|mail).*");
+    }
+    static SortedSet<String> scope(String csv) {
+        SortedSet<String> apps = new TreeSet<>();
+        if (csv == null || csv.length()>32768) throw new IllegalArgumentException();
+        for (String p : csv.split(",",-1)) {
+            if (!allowed(p) || !apps.add(p)) throw new IllegalArgumentException();
+        }
+        return Collections.unmodifiableSortedSet(apps);
+    }
+    static boolean restore(boolean fixed, boolean keep, boolean requested) {
+        return fixed && keep && requested;
+    }
+    static boolean searchBox(String hint, String id, String description) {
+        String metadata = (hint+" "+id.substring(id.lastIndexOf('/')+1)+" "+description).toLowerCase(Locale.ROOT);
+        return safe(metadata) && metadata.matches("(?s).*(搜索|搜一搜|搜商品|查找商品|search|query_input).*")
+            && !metadata.matches("(?s).*(address|url_bar|地址|消息|聊天|评论|手机号|邮箱|证件|银行卡|验证码|密码|回复|chat|message|comment|email|phone).*");
+    }
+    static boolean query(String text) {
+        return text!=null && !text.trim().isEmpty() && text.length()<=96
+            && !text.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
+    }
+    static boolean validEndpoint(String address) {
+        try {
+            URI u = URI.create(address);
+            return "https".equals(u.getScheme()) && u.getHost()!=null && u.getUserInfo()==null
+                    && u.getRawQuery()==null && u.getRawFragment()==null
+                    && u.getRawPath().matches("/device/[a-zA-Z0-9_-]{43}");
+        } catch (RuntimeException bad) { return false; }
+    }
+    static boolean shopButton(String text) {
+        if (text==null || text.length()>64) return false;
+        String s=java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFKC)
+                .replaceAll("[\\p{Z} ]","").toLowerCase(Locale.ROOT);
+        return s.matches("(加入购物车|加入购物袋|加购|去结算|结算|去结账|addtocart|addtobag|checkout|proceedtocheckout)(\\([0-9]{1,3}\\))?");
+    }
+    static boolean checkout(String label) {
+        return label!=null && label.matches("(?is).*(提交订单|确认订单|订单确认|确认下单|立即下单|应付金额|收货地址|填写订单|确认付款|立即付款|确认支付|去支付|货到付款下单|place order|review order|order summary|pay now).*");
+    }
+    static boolean privateView(String label) {
+        return label!=null && label.matches("(?is).*(输入验证码|短信验证码|支付密码|请输入密码|登录密码|输入银行卡|收银台|one.time pass(code|word)|enter password|security code|card number|verify your identity).*");
+    }
+    static boolean safe(String text) {
+        return !java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+                .replaceAll("[\\s\\p{Z}\\p{Cf}]+","").toLowerCase(Locale.ROOT).matches("(?s).*(结算|结账|加入购物袋|下单|免密|先用后付|货到付款|先享后付|分期付|立即付|刷脸付|立即订购|立即预订|确认预订|订金|定金|开通|buyitnow|paylater|cashondelivery|买单|立即买|马上买|立即抢|一键买|加入购物车|加购|去抢购|开通|签约|续费|扣款|付款|充值|退款|确认订单|收货|收银|汇款|借款|提现|分享|允许|清空|注销|注册|验证身份|红包|扫码|确认兑换|checkout|placeorder|ordernow|paynow|paywith|purchase|confirmorder|checkoutnow|cancelorder|removeaccount|proceedtopay|subscribe|addtocart|addtobag|subscribe|authorize|password|支付|确认付款|转账|发送|同意|授权|删除|购买|卸载|安装|密码|登录|验证码|拨号|打电话|提交|发帖|发布|send|submit|buy|delete|confirm|log ?in|sign ?in|install|grant|allow|payment|purchase|transfer).*");
+    }
+}

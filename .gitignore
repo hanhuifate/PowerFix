@@ -1,4 +1,5 @@
 *.apk
+third_party/cloudflared/*.deb
 *.idsig
 *.jks
 *.keystore
@@ -11,3 +12,6 @@
 local.properties
 build/
 __pycache__/
+powerfix-tunnel.json
+*.credential.xml
+*.idsig.tmp

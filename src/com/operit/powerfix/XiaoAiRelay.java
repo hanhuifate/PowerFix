@@ -1,0 +1,265 @@
+package com.operit.powerfix;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.View;
+import android.widget.Button;
+import android.widget.Switch;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+/** Opt-in relay. Each helper lives for at most one boot. No microphone or general command interface. */
+final class XiaoAiRelay {
+    static final String INTERVAL_NOTE = "小米原生检测有10秒间隔。";
+    private static final String STATUS = "com.operit.powerfix.RELAY_STATUS";
+    private static final String TAG = "PowerFixRelay";
+
+    static boolean supported() {
+        return Build.VERSION.SDK_INT == 37 && "zorn".equals(Build.DEVICE);
+    }
+
+    static boolean canStart(Context context) {
+        if (!supported() || !PowerFixSettings.canChooseDefault(context)
+                || !PowerFixSettings.googleIsSelected(context)
+                || !PowerFixSettings.serviceMatchesAssistant(context)) {
+            return false;
+        }
+        try {
+            for (String pkg : new String[]{"com.miui.voicetrigger", "com.miui.voiceassist"}) {
+                ApplicationInfo app = context.getPackageManager().getApplicationInfo(pkg, 0);
+                if (!app.enabled || (app.flags & ApplicationInfo.FLAG_SYSTEM) == 0) return false;
+            }
+            return true;
+        } catch (android.content.pm.PackageManager.NameNotFoundException unavailable) {
+            return false;
+        }
+    }
+
+    static String command(Context context) throws IOException {
+        // Only the fixed, signed APK asset is executable. No editable path or user parameters.
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        try (InputStream input = context.getAssets().open("xiaoai-relay.sh")) {
+            byte[] buffer = new byte[1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) data.write(buffer, 0, count);
+        }
+        String script = new String(data.toByteArray(), StandardCharsets.UTF_8);
+        // The same lock is held for the reader lifetime. A second Apply must be idempotent.
+        String lock = "/data/local/tmp/powerfix-xiaoai.lock";
+        boolean voice = voiceEnabled(context);
+        String mode = (voice ? "voice" : "power_only") + (lockEnabled(context) ? " 1" : " 0");
+        return (voice ? "if [ \"$(cmd settings get global voice_trigger_enabled)\" != 1 ]; then echo OFF; exit 0; fi; " : "")
+                + "active() { [ -f " + lock + " ] && ! flock -n 0 <" + lock + "; }; "
+                + "if active; then log -p i -t PowerFixRelay PF_PING; sleep 0.2; fi; "
+                + "if ! active; then /system/bin/nohup /system/bin/sh -c '" + script.replace("'", "'\\''")
+                + "' PowerFix-XiaoAi " + mode + " </dev/null >/dev/null 2>&1 & "
+                + "pid=$!; sleep 1; kill -0 \"$pid\" 2>/dev/null || exit 1; fi; "
+                + "active || exit 1; "
+                + (voice ? "if dumpsys activity services com.miui.voicetrigger | grep -q -F "
+                + "'u0 com.miui.voicetrigger/.VoiceTriggerService'; then echo RUNNING; else echo WAITING; fi" : "echo RUNNING");
+    }
+
+    private static final String LOCK_WAKE="relay_lock_wake";
+    private static final String VOICE="relay_voice_enabled";
+    static boolean voiceEnabled(Context c) { return Maintenance.preferences(c).getBoolean(VOICE,true); }
+    static boolean lockEnabled(Context c) { return Maintenance.preferences(c).getBoolean(LOCK_WAKE,false); }
+    private Switch lockVoice;
+    private final Activity activity;
+    private final PowerFixUi ui;
+    private final TextView status;
+    private final Switch choice;
+    private final Switch automatic;
+    private final TextView autoHint;
+    private final Button open;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private boolean attached, running, stopping;
+    private final Runnable noResponse = this::noResponse;
+    private final BroadcastReceiver receiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!STATUS.equals(intent.getAction()) || !intent.hasExtra("running")) return;
+            boolean active = intent.getBooleanExtra("running", false);
+            if (stopping && active) return;
+            main.removeCallbacks(noResponse);
+            stopping = false;
+            running = active;
+            boolean waiting = active && !intent.getBooleanExtra("detector", false);
+            open.setVisibility(waiting ? View.VISIBLE : View.GONE);
+            if (active && !dirty) choice.setChecked(voiceEnabled(activity));
+            updateAutoOption();
+            ui.show(status, waiting ? "等待小爱启动。打开一次「语音唤醒」页即可。"
+                    : active ? (voiceEnabled(activity) ? "转接运行中，可关闭无线调试。" : "息屏长按补救已启动。") : "转接已停止",
+                    waiting ? ui.danger : active ? ui.success : ui.secondary);
+            refresh.run();
+        }
+    };
+    private boolean dirty;
+
+    XiaoAiRelay(Activity activity, PowerFixUi ui, LinearLayout panel, Runnable refresh) {
+        this.activity = activity;
+        this.ui = ui;
+        ui.divider(panel, 8);
+        choice = ui.toggle(panel, "小爱转接", RelayRestore.enabled(activity) && voiceEnabled(activity));
+        choice.setSaveEnabled(false);
+        choice.setOnCheckedChangeListener((v, enabled) -> {
+            dirty = true;
+            refresh.run();
+        });
+        ui.body(panel, "说「小爱同学」，用 Gemini 回答。锁屏使用请展开「息屏唤醒」。", 0);
+        status = ui.feedback(panel);
+        open = ui.link(panel, "打开小爱唤醒设置", this::openSettings);
+        open.setVisibility(View.GONE);
+        ui.body(panel, INTERVAL_NOTE, 4);
+        automatic = ui.toggle(panel, "重启后自动恢复转接", TemporaryWireless.optedIn(activity));
+        automatic.setSaveEnabled(false);
+        autoHint = ui.body(panel, "首次开启和重启解锁后，在已信任的 Wi-Fi 下临时打开无线调试。启动完成或超时后关闭。期间已配对设备也可能连接。", 0);
+        automatic.setOnCheckedChangeListener((button, value) -> {
+            if (value == TemporaryWireless.optedIn(activity)) return;
+            TemporaryWireless.configure(activity, value);
+            check();
+            if (value) {
+                main.postDelayed(checkAuto, 6000);
+                main.postDelayed(checkAuto, 16000);
+            }
+        });
+        updateAutoOption();
+        this.refresh = refresh;
+    }
+
+    private final Runnable checkAuto = this::refreshAuto;
+
+    private void refreshAuto() {
+        if (attached && !running && !stopping && TemporaryWireless.optedIn(activity)) check();
+    }
+
+    private void updateAutoOption() {
+        boolean ready = RelayRestore.enabled(activity) && AdbIdentity.saved(activity)
+                && PowerFixSettings.hasPermission(activity);
+        automatic.setVisibility(ready ? View.VISIBLE : View.GONE);
+        autoHint.setVisibility(ready ? View.VISIBLE : View.GONE);
+        automatic.setChecked(TemporaryWireless.optedIn(activity));
+    }
+
+    private final Runnable refresh;
+
+    void addLockOption(LinearLayout panel) {
+        lockVoice=ui.toggle(panel,"息屏唤醒补救",lockEnabled(activity));
+        lockVoice.setSaveEnabled(false);
+        ui.body(panel,"打开后点「应用设置」。息屏时长按电源键约 1 秒再松开。若同时开启「小爱转接」，喊「小爱同学」也能唤醒。需本机配对，重启后需首次解锁并恢复脚本。",4);
+        lockVoice.setOnCheckedChangeListener((v,on) -> { dirty=true; refresh.run(); });
+    }
+    boolean lockSelected() { return lockVoice!=null && lockVoice.isChecked(); }
+    void selectLock(boolean value) { if(lockVoice!=null) lockVoice.setChecked(value); }
+    boolean requested() { return selected() || lockSelected(); }
+    private boolean changedMode() {
+        return selected()!=voiceEnabled(activity) || lockSelected()!=lockEnabled(activity);
+    }
+    void prepare() {
+        if(!requested()) {
+            Maintenance.preferences(activity).edit().remove(LOCK_WAKE).remove(VOICE).apply();
+            disable();
+            return;
+        }
+        if(changedMode()) {
+            if(running || RelayRestore.enabled(activity)) requestStop();
+            running=false;
+            Maintenance.preferences(activity).edit().putBoolean(VOICE,selected())
+                    .putBoolean(LOCK_WAKE,lockSelected()).apply();
+        }
+    }
+
+    void details(LinearLayout panel) {
+        ui.body(panel, "请先开启小爱的语音唤醒。转接会中断小爱的响应，模拟一次长按电源键唤起 Google。PowerFix 不录音。", 4);
+        ui.body(panel, "首次配对并启用转接后，可在首页开启「重启后自动恢复转接」。请允许后台自启动。系统要求确认新网络时，需手动确认。", 6);
+        ui.external(panel, "小爱唤醒设置", this::openSettings);
+    }
+
+    private void openSettings() {
+        try {
+            activity.startActivity(new Intent("com.miui.voiceassist.settings.WakeupSettingsActivity")
+                    .setPackage("com.miui.voiceassist"));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            ui.show(status, "请进入超级小爱 → 设置 → 唤醒与对话 → 语音唤醒。", ui.danger);
+        }
+    }
+
+    boolean selected() { return choice.isChecked(); }
+    boolean running() { return running && !changedMode(); }
+    void select(boolean selected) { choice.setChecked(selected); }
+    void setEnabled(boolean enabled) { choice.setEnabled(enabled); automatic.setEnabled(enabled); if(lockVoice!=null) lockVoice.setEnabled(enabled); }
+
+    void disable() {
+        boolean stop = running || RelayRestore.enabled(activity);
+        dirty = false;
+        if (!stop) return;
+        stopping = true;
+        ui.show(status, "正在停止转接…", ui.secondary);
+        main.removeCallbacks(noResponse);
+        main.postDelayed(noResponse, 2000);
+        RelayRestore.disable(activity);
+        updateAutoOption();
+    }
+
+    static void requestStop() {
+        Log.i(TAG, "PF_STOP");
+    }
+
+    void start() {
+        if (!attached) {
+            activity.registerReceiver(receiver, new IntentFilter(STATUS),
+                    android.Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED);
+            attached = true;
+        }
+        check();
+    }
+
+    void check() {
+        if (!attached) return;
+        updateAutoOption();
+        stopping = false;
+        main.removeCallbacks(noResponse);
+        main.postDelayed(noResponse, 1200);
+        Log.i(TAG, "PF_PING");
+    }
+
+    private void noResponse() {
+        boolean wasStopping = stopping;
+        stopping = false;
+        running = false;
+        refresh.run();
+        open.setVisibility(View.GONE);
+        if (wasStopping) {
+            ui.show(status, "未收到停止确认，可重新检查。", ui.secondary);
+        } else if (RelayRestore.enabled(activity) && TemporaryWireless.optedIn(activity)) {
+            ui.show(status, TemporaryWireless.busy() ? "正在恢复转接…"
+                    : TemporaryWireless.due(activity) ? "等待解锁并连接 Wi-Fi 后恢复。"
+                    : "暂未检测到转接，请检查无线调试的网络授权。", ui.primary);
+        } else if (RelayRestore.enabled(activity)) {
+            ui.show(status, PairingPanel.wirelessOff(activity) ? "等待开启无线调试以恢复转接。"
+                    : "暂未检测到转接，可点「应用设置」重试。", ui.primary);
+        } else {
+            ui.show(status, "", ui.secondary);
+        }
+    }
+
+    void detach() {
+        main.removeCallbacks(noResponse);
+        main.removeCallbacks(checkAuto);
+        if (attached) activity.unregisterReceiver(receiver);
+        attached = false;
+        running = false;
+    }
+}

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PowerFix</string>
+    <string name="bridge_description">允许对话助手读取选定应用的可见文字，切换应用、搜索、点击、滚动和返回。可选自动放行和重启后恢复。锁屏时暂停控制。可单独授权指定应用窗口截图，在本机识别文字。电源键唤醒无需此服务。</string>
     <string name="assistant_service_name">PowerFix 助手修复</string>
-    <string name="assistant_service_description">检查默认数字助理的语音服务和长按电源键设置，发现异常时自动修复。无需读取屏幕内容或操作手机界面。</string>
+    <string name="assistant_service_description">检查并修复数字助理和电源键设置。仅在开启「唤醒轻振」时，根据 Google 应用的窗口状态提供振动反馈。不读取屏幕内容或操作界面。</string>
 </resources>

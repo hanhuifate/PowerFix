@@ -1,0 +1,38 @@
+package com.operit.powerfix;
+
+import com.operit.powerfix.WirelessAdbSetup.Selection;
+
+public final class ApplyTest {
+    private static int checks;
+    private static void check(boolean condition) {
+        if (!condition) throw new AssertionError("apply " + (checks + 1));
+        checks++;
+    }
+    public static void main(String[] args) {
+        String xiaoAi = "launch_voice_assistant";
+        check(PowerFixSettings.Shortcut.conflictsWithGoogle(true, true, xiaoAi));
+        check(!PowerFixSettings.Shortcut.conflictsWithGoogle(false, true, xiaoAi));
+        check(!PowerFixSettings.Shortcut.conflictsWithGoogle(true, false, xiaoAi));
+        for (String value : new String[]{null, "", "none", "mi_pay", "launch_camera", "custom"}) {
+            check(!PowerFixSettings.Shortcut.conflictsWithGoogle(true, true, value));
+        }
+        check(BootActivity.needsWireless(false, false, false, false));
+        check(!BootActivity.needsWireless(true, false, false, false));
+        check(BootActivity.needsWireless(true, true, false, false));
+        check(BootActivity.needsWireless(true, false, true, false));
+        check(!BootActivity.needsWireless(true, false, true, true));
+        check(!BootActivity.needsWireless(true, false, false, true));
+        check(WirelessAdbSetup.canApply(Selection.CURRENT));
+        check(WirelessAdbSetup.canApply(Selection.GOOGLE));
+        check(!WirelessAdbSetup.canApply(Selection.ROLE_CONFLICT));
+        check(!WirelessAdbSetup.canApply(Selection.ROLE_NOT_CHANGED));
+        check(RelayRestore.needsStart(true, true, true, true, false, 0));
+        check(!RelayRestore.needsStart(false, true, true, true, false, 0));
+        check(!RelayRestore.needsStart(true, false, true, true, false, 0));
+        check(!RelayRestore.needsStart(true, true, false, true, false, 0));
+        check(!RelayRestore.needsStart(true, true, true, false, false, 0));
+        check(!RelayRestore.needsStart(true, true, true, true, true, 0));
+        check(!RelayRestore.needsStart(true, true, true, true, false, 3));
+        System.out.println(checks + " setup routing checks passed");
+    }
+}

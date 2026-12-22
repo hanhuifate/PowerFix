@@ -1,29 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.operit.powerfix"
-    android:versionCode="14"
-    android:versionName="2.1">
+    android:versionCode="41"
+    android:versionName="3.5.3">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.android.settings" />
         <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.miui.voicetrigger" />
+        <package android:name="com.miui.voiceassist" />
         <intent>
             <action android:name="android.service.voice.VoiceInteractionService" />
         </intent>
     </queries>
 
     <application
+        android:extractNativeLibs="true"
         android:allowBackup="false"
         android:directBootAware="true"
         android:icon="@drawable/ic"
         android:roundIcon="@drawable/ic"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/PowerFixTheme">
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="com.operit.powerfix.update"
+            android:directBootAware="false"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <receiver
             android:name=".BootReceiver"
             android:directBootAware="true"
@@ -41,6 +61,21 @@
         <receiver
             android:name=".RebindRecoveryReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".TemporaryWireless"
+            android:exported="false" />
+        <service
+            android:name=".PhoneBridgeService"
+            android:directBootAware="false"
+            android:exported="true"
+            android:label="PowerFix 手机控制"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/phone_bridge_service" />
+        </service>
         <service
             android:name=".AssistantAccessibilityService"
             android:directBootAware="true"
@@ -54,10 +89,26 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/assistant_accessibility_service" />
         </service>
+        <receiver
+            android:name=".PairingService$Reply"
+            android:directBootAware="false"
+            android:exported="false" />
+        <service
+            android:name=".RelayRestore"
+            android:directBootAware="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
+            android:name=".PairingService"
+            android:directBootAware="false"
+            android:exported="false"
+            android:foregroundServiceType="shortService"
+            android:stopWithTask="false" />
         <activity
             android:name=".BootActivity"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
+            android:resizeableActivity="true"
             android:directBootAware="false"
-            android:excludeFromRecents="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

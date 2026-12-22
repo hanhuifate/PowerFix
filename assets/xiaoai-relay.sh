@@ -1,0 +1,198 @@
+#!/system/bin/sh
+# PowerFix on K80. Opt-in, one boot. No microphone, file logs or saved key.
+[ "$(id -u)" = 2000 ] && [ "$(getprop ro.product.device)" = zorn ] &&
+    [ "$(getprop ro.build.version.sdk)" = 37 ] || exit 2
+pf=com.operit.powerfix
+voice=true
+allow_lock=$2
+[ "$1" != power_only ] || voice=false
+vt=com.miui.voicetrigger
+g=com.google.android.googlequicksearchbox/com.google.android.voiceinteraction.GsaVoiceInteractionService
+uid_for() {
+    pm list packages --user 0 -U "$1" | while read -r pkg uid; do
+        [ "$pkg" = "package:$1" ] && echo "${uid#uid:}"
+    done
+}
+v=$(uid_for "$vt")
+p=$(uid_for "$pf")
+a=$(uid_for com.miui.voiceassist)
+case "$v:$p:$a" in *[!0-9:]*|:*|*::*|*:) exit 3 ;; esac
+[ "$v" != "$p" ] && [ "$a" != "$p" ] && [ "$v" != "$a" ] || exit 3
+apk=$(pm path --user 0 "$pf" | sed -n '1s/^package://p')
+# HyperOS may only start its detector after opening the Xiaomi voice settings.
+# Subscribe to its UID now, including events from a process created later.
+[ -r "$apk" ] || exit 4
+umask 077
+exec 9>>/data/local/tmp/powerfix-xiaoai.lock || exit 5
+flock -n 0 <&9 || exit 5
+notify() {
+    detector=false
+    if [ "$voice" = false ]; then detector=true; fi
+    if [ "$1" = true ] && detector_ready; then detector=true; fi
+    cmd activity broadcast --user 0 --receiver-registered-only -a "$pf.RELAY_STATUS" \
+        -p "$pf" --ez running "$1" --ez detector "$detector" >/dev/null
+}
+# The lock screen remains in charge. Never dismiss it or operate apps behind it.
+screen_route() {
+    state=$(dumpsys window policy) || return 1
+    case "$state" in
+        *mCurrentUserId=0[!0-9]*|*mCurrentUserId=0) ;;
+        *) return 1 ;;
+    esac
+    case "$state" in
+        *showing=false*inputRestricted=false*interactiveState=INTERACTIVE_STATE_AWAKE*)
+            screen=unlocked; return 0 ;;
+        *showing=true*inputRestricted=true*interactiveState=INTERACTIVE_STATE_AWAKE*)
+            screen=locked ;;
+        *showing=true*inputRestricted=true*interactiveState=INTERACTIVE_STATE_SLEEP*|*showing=true*inputRestricted=true*interactiveState=INTERACTIVE_STATE_ASLEEP*|*showing=true*inputRestricted=true*interactiveState=INTERACTIVE_STATE_WAKING*)
+            screen=asleep ;;
+        *) return 1 ;;
+    esac
+    [ "$allow_lock" = 1 ] || return 1
+    [ "$(am get-started-user-state 0)" = RUNNING_UNLOCKED ] || return 1
+    case "$(cmd appops get --user 0 com.google.android.googlequicksearchbox 10020)" in
+        'MIUIOP(10020): allow'|'MIUIOP(10020): allow;'*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+power_ready() {
+    [ "$(cmd settings --user 0 get global power_button_long_press)" = 5 ] || return 1
+    [ "$(cmd settings --user 0 get system long_press_power_key)" = none ] || return 1
+    # Never inject a short press if the user's configured hold time exceeds ours.
+    hold=$(cmd settings --user 0 get global power_button_long_press_duration_ms)
+    case "$hold" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$hold" -gt 0 ] && [ "$hold" -le 550 ]
+}
+ready() {
+    [ "$(cmd settings --user 0 get secure assistant)" = "$g" ] &&
+        [ "$(cmd settings --user 0 get secure voice_interaction_service)" = "$g" ]
+}
+preflight() {
+    # Checks only. A candidate can still fail voice verification.
+    power_ready & route=$!
+    ( [ "$(cmd settings --user 0 get secure voice_interaction_service)" = "$g" ] ) & service=$!
+    ( [ "$(cmd settings --user 0 get secure assistant)" = "$g" ] ) & selected=$!
+    dumpsys audio 2>/dev/null | grep -m 1 -F 'Actual mode = MODE_NORMAL' >/dev/null & audio=$!
+    valid=1
+    screen_route || valid=0
+    wait "$selected" || valid=0
+    wait "$service" || valid=0
+    wait "$audio" || valid=0
+    wait "$route" || valid=0
+    [ "$valid" = 1 ]
+}
+# /proc/uptime in centiseconds, independent of wall-clock changes.
+ticks() {
+    read -r up rest </proc/uptime || exit 7
+    now=$((${up%.*}*100+1${up#*.}-100))
+}
+skip() {
+    log -p i -t PowerFixRelay "trigger=xiaoai step=skip result=$1"
+}
+launch() {
+    # Never inject a touch, Back or a second power press, even on failure.
+    if ! preflight; then skip RECHECK; return; fi
+    if [ "${1:-voice}" = power ] && [ "$screen" != locked ]; then skip NOT_LOCKED; return; fi
+    if [ "$screen" = asleep ]; then
+        # WAKEUP cannot turn off an already waking display.
+        cmd input keyevent KEYCODE_WAKEUP || { skip WAKE_FAILED; return; }
+        tries=0
+        while [ "$tries" -lt 6 ]; do
+            sleep 0.08
+            tries=$((tries+1))
+            if screen_route && [ "$screen" != asleep ]; then break; fi
+        done
+        if ! preflight; then skip RECHECK; return; fi
+    fi
+    if ! screen_route || [ "$screen" = asleep ]; then skip NOT_AWAKE; return; fi
+    if [ "${1:-voice}" = power ] && [ "$screen" != locked ]; then skip NOT_LOCKED; return; fi
+    status=0
+    cmd input keyevent --duration 650 KEYCODE_POWER || status=$?
+    log -p i -t PowerFixRelay "trigger=${1:-xiaoai} step=input route=power exit=$status screen=$screen"
+}
+detector_ready() {
+    dumpsys activity services com.miui.voicetrigger 2>/dev/null |
+        grep -q -F 'u0 com.miui.voicetrigger/.VoiceTriggerService'
+}
+# Locked use requires first unlock after boot, opt-in, and Google lock-screen permission.
+ready && power_ready || exit 6
+if [ "$voice" = true ]; then
+    [ "$(cmd settings get global voice_trigger_enabled)" = 1 ] || exit 6
+fi
+t=$(date +%s.%3N)
+logcat -b main -b system -b events -v tag -T "$t" --uid="$v,$a,$p,1000,2000" \
+    -e '^onRecognition: recognitionEvent|^notifyPreWakeup bundle:|^startVoiceService bundle:|^addRootLayout:|^PF_(PING|STOP)$|^Waking up from .*WAKE_REASON_POWER_BUTTON|^Going to sleep due|^enter startAudioVisual with android.intent.action.KEYCODE_POWER_UP$|^showSessionForActiveService' \
+    -s PowerManagerService:I AudioService:D VoiceInteractionManager:D VT_LegacyWakeupSession:I VT_VoiceAssistStartUtils:I VA_FloatManager:I PowerFixRelay:I 9>&- |&
+reader=$!
+trap 'kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null' EXIT
+trap 'exit' HUP INT TERM
+last=-300
+power_at=-300
+checked=-300
+shown=-300
+# K80 dispatch sometimes arrives 280-400 ms after recognition. Reuse the
+# in-flight check, then revalidate before injecting the power key.
+valid_for=55
+while IFS= read -pr line; do
+    [ -r "$apk" ] || break
+    case "$line" in
+        'I/PowerFixRelay: PF_STOP') notify false; break ;;
+        'I/PowerFixRelay: PF_PING') notify true; continue ;;
+        'I/PowerManagerService: Waking up from '*'WAKE_REASON_POWER_BUTTON'*)
+            [ "$allow_lock" = 1 ] || continue
+            ticks
+            power_at=$now
+            continue ;;
+        'I/PowerManagerService: Going to sleep due'*|'D/VoiceInteractionManager: showSessionForActiveService'*)
+            power_at=-300
+            continue ;;
+        'D/AudioService: enter startAudioVisual with android.intent.action.KEYCODE_POWER_UP')
+            [ "$power_at" -ge 0 ] || continue
+            ticks
+            held=$((now-power_at))
+            power_at=-300
+            # K80 ignores the long press that woke the display. Only recover
+            # an unhandled, bounded hold released on an already lit keyguard.
+            [ "$held" -ge 65 ] && [ "$held" -le 300 ] || continue
+            [ $((now-last)) -ge 150 ] || continue
+            screen_route && [ "$screen" = locked ] || continue
+            last=$now
+            launch power
+            continue ;;
+        'I/VA_FloatManager: addRootLayout:'*)
+            unset line
+            ticks
+            shown=$now
+            continue ;;
+        'I/VT_LegacyWakeupSession: onRecognition: recognitionEvent'*|'I/VT_VoiceAssistStartUtils: notifyPreWakeup bundle:'*)
+            [ "$voice" = true ] || continue
+            unset line
+            ticks
+            if [ $((now-checked)) -gt "$valid_for" ]; then
+                preflight & checking=$!
+                checked=$now
+            fi
+            continue ;;
+        'I/VT_VoiceAssistStartUtils: startVoiceService bundle:'*) [ "$voice" = true ] || continue; power_at=-300 ;;
+        *) continue ;;
+    esac
+    unset line
+    ticks
+    [ $((now-last)) -ge 150 ] || continue
+    last=$now
+    if [ $((now-checked)) -gt "$valid_for" ]; then
+        preflight & checking=$!
+    fi
+    checked=-300
+    if ! wait "$checking"; then skip GUARD; continue; fi
+    # A late stop can strand the launcher's Xiaomi overlay flag and block
+    # swipe-up. Let an already opening window close normally instead.
+    ticks
+    if [ $((now-shown)) -lt 150 ]; then skip WINDOW_OPEN; continue; fi
+    if [ $((now-last)) -gt 6 ]; then skip LATE; continue; fi
+    if cmd activity stop-app --user 0 com.miui.voiceassist; then
+        launch
+    else
+        skip STOP_FAILED
+    fi
+done
