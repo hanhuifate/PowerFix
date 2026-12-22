@@ -18,6 +18,23 @@ final class EdgeHold {
     private int slot, fingers, x = -1, y = -1, originX, originY;
     private boolean first, blocked;
     private long deadline;
+    private int edge = -1;
+
+    // Physical K80 panel: 100 units per pixel. Middle 44%, bottom 32 dp.
+    // Surface.ROTATION_90 maps the physical left edge to the logical bottom.
+    private static int edgeRotation(int x, int y) {
+        if (x < 0 || x >= 144000 || y < 0 || y >= 320000) return -1;
+        if (x >= 40320 && x < 103680 && y >= 308000) return 0;
+        if (y >= 89600 && y < 230400) {
+            if (x < 12000) return 1;
+            if (x >= 132000) return 3;
+        }
+        return -1;
+    }
+
+    boolean matchesRotation(int rotation) {
+        return deadline != 0 && edge == rotation;
+    }
 
     void cancel() { deadline = 0; first = false; blocked = true; }
     long deadline() { return deadline; }
@@ -51,10 +68,10 @@ final class EdgeHold {
             return;
         }
         if (type != 0 || code != 0 || blocked || fingers != 1) return;
-        // Physical panel 1440x3200, 100 units per pixel. Middle 44%, bottom 32 dp.
         if (first) {
             first = false;
-            if (x < 40320 || x >= 103680 || y < 308000 || y >= 320000) { cancel(); return; }
+            edge = edgeRotation(x, y);
+            if (edge < 0) { cancel(); return; }
             originX = x;
             originY = y;
             deadline = now + holdMs;

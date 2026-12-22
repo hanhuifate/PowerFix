@@ -14,7 +14,24 @@ public final class EdgeHoldTest {
         for (int ms : new int[]{350,520,800}) {
             check(EdgeHold.duration(new String[]{Integer.toString(ms)})==ms);
             EdgeHold trial=down(72000,317000,ms);
-            check(trial.deadline()==ms);
+            check(trial.deadline()==ms && trial.matchesRotation(0));
+            check(!trial.matchesRotation(1) && !trial.matchesRotation(3));
+            for (int rotation : new int[]{1,3}) {
+                int x=rotation==1 ? 3000 : 141000;
+                EdgeHold side=down(x,160000,ms);
+                check(side.deadline()==ms && side.matchesRotation(rotation));
+                check(!side.matchesRotation(0) && !side.matchesRotation(2));
+                check(!side.matchesRotation(4-rotation));
+                side.event(3,53,72000,ms-20); side.event(0,0,0,ms-20);
+                check(side.deadline()==0 && !side.matchesRotation(rotation));
+                side=down(x,160000,ms);
+                side.event(3,54,180000,ms-10); side.event(0,0,0,ms-10);
+                check(side.deadline()==0);
+                side=down(x,160000,ms); side.event(1,330,0,ms-1);
+                check(side.deadline()==0);
+                side=down(x,160000,ms); side.event(3,47,1,120); side.event(3,57,32,120);
+                check(side.deadline()==0);
+            }
             trial.event(3,57,-1,ms-1);
             check(trial.deadline()==0);
             trial=down(72000,317000,ms);
@@ -22,6 +39,13 @@ public final class EdgeHoldTest {
             trial.event(0,0,0,ms-10);
             check(trial.deadline()==0);
         }
+        check(down(0,89600).matchesRotation(1));
+        check(down(11999,230399).matchesRotation(1));
+        check(down(132000,89600).matchesRotation(3));
+        check(down(143999,230399).matchesRotation(3));
+        for (int x : new int[]{-1,12000,131999,144000}) check(down(x,160000).deadline()==0);
+        for (int y : new int[]{89599,230400,319999}) check(down(0,y).deadline()==0);
+        check(down(72000,0).deadline()==0);
         check(EdgeHold.duration(new String[0])==520);
         check(EdgeHold.duration(new String[]{"0"})==520);
         check(down(72000,317000,-1).deadline()==520);
@@ -47,6 +71,6 @@ public final class EdgeHoldTest {
         check(h.deadline()==0);
         h=down(72000,318000); h.cancel(); h.event(0,0,0,980);
         check(h.deadline()==0);
-        System.out.println("EdgeHold: hold, drift, swipe, multi-touch, release and drop passed");
+        System.out.println("EdgeHold: portrait, both landscapes, rotation mismatch, three durations, drift, swipe, multi-touch, release and drop passed");
     }
 }

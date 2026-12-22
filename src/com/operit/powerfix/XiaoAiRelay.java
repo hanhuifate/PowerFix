@@ -171,7 +171,7 @@ final class XiaoAiRelay {
             dirty = true;
             refresh.run();
         });
-        ui.body(panel, "解锁后竖屏按住最底边中央，隐藏横条也可用。选择时长后点「应用设置」。易误触时选「稳妥」。", 4);
+        ui.body(panel, "解锁后，竖屏或左右横屏都可按住当前画面的最底边中央，隐藏横条也可用。选择时长后点「应用设置」。易误触时选「稳妥」。", 4);
         ui.body(panel, "需本机 ADB 配对。开启后辅助进程持续接收触摸事件，只在本机判断长按，不保存或上传轨迹。圈搜由 Google 处理当前屏幕。", 5);
         status = ui.feedback(panel);
         open = ui.link(panel, "打开小爱唤醒设置", this::openSettings);
