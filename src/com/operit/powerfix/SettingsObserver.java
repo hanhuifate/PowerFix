@@ -56,7 +56,7 @@ final class SettingsObserver {
                     false, observer);
             resolver.registerContentObserver(Settings.Global.getUriFor(PowerFixSettings.POWER_BUTTON),
                     false, observer);
-            if (PowerFixSettings.isHyperOs()) {
+            if (PowerFixSettings.isXiaomi()) {
                 try {
                     resolver.registerContentObserver(Settings.System.getUriFor(PowerFixSettings.XIAOAI_KEY),
                             false, observer);

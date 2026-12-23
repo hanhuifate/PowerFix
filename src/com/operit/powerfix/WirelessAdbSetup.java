@@ -183,7 +183,7 @@ final class WirelessAdbSetup {
                 case "EXIT_6": return "脚本未能核对 Google 助理与语音服务，请检查默认助理。";
                 case "EXIT_7": case "CIRCLE": return "未检测到圈搜进程。请先关闭圈搜，再单独应用小爱转接。";
                 case "EXIT_10": return "系统没有保留长按电源键唤起数字助理的设置。";
-                case "EXIT_11": return "系统未确认电源键快捷方式已关闭。请检查「长按电源键唤醒小爱」，保留语音唤醒。";
+                case "EXIT_11": return "系统未确认电源键长按已交给数字助理。请关闭「长按电源键唤醒小爱」，或改为启动数字助理。";
                 case "EXIT_12": return "无法读取电源键长按时长，已暂停模拟按键，避免误锁屏。";
                 case "EXIT_13": return "电源键长按时长超过 550 毫秒，已暂停模拟按键，避免误锁屏。";
                 case "EXIT_14": return "系统未确认小爱语音唤醒已开启。";
@@ -235,7 +235,7 @@ final class WirelessAdbSetup {
         try {
             String state = runSetupCommand(shell, "for i in 1 2 3 4; do sleep 0.5; "
                     + "if dumpsys activity services com.miui.voicetrigger | grep -q -F "
-                    + "'u0 com.miui.voicetrigger/.VoiceTriggerService'; then echo READY; break; fi; done");
+                    + "'com.miui.voicetrigger/.VoiceTriggerService'; then echo READY; break; fi; done");
             log("detector", "READY".equals(state.trim()) ? "READY" : "WAITING");
             return "READY".equals(state.trim());
         } catch (InterruptedException cancelled) {

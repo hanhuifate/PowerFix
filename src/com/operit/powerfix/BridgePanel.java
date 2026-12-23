@@ -112,7 +112,7 @@ final class BridgePanel {
         lifetime = ui.link(body,"",() -> pick("连接时长",fixed()?DURATION:Arrays.copyOf(DURATION,2),
                 duration,i -> duration=i));
         NamedTunnel.incoming(a);
-        if (PowerFixSettings.isHyperOs())
+        if (PowerFixSettings.isXiaomi())
             backgroundPermission=ui.link(body,"PowerFix · 后台弹出界面",this::openBackgroundAccess);
         backgroundStatus(null);
         endpoint = new EditText(a);

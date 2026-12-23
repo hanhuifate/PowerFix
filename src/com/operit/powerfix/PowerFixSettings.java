@@ -9,7 +9,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
-import android.os.Build;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
@@ -67,13 +66,12 @@ final class PowerFixSettings {
         }
     }
 
+    static boolean isXiaomi() {
+        return XiaomiDevice.isXiaomi();
+    }
+
     static boolean isHyperOs() {
-        String manufacturer = Build.MANUFACTURER;
-        return ("Xiaomi".equalsIgnoreCase(manufacturer)
-                || "Redmi".equalsIgnoreCase(manufacturer)
-                || "POCO".equalsIgnoreCase(manufacturer))
-                && (Build.VERSION.INCREMENTAL.startsWith("OS")
-                || Build.VERSION.INCREMENTAL.startsWith("V816."));
+        return XiaomiDevice.isHyperOs();
     }
 
     private static boolean isGoogleComponent(String value) {
@@ -199,13 +197,14 @@ final class PowerFixSettings {
     }
 
     static boolean hasXiaoAiConflict(Context context) {
-        if (!isHyperOs()) return false;
+        if (!isXiaomi()) return false;
         try {
             return Shortcut.conflictsWithGoogle(true, googleIsSelected(context),
                     Settings.System.getString(context.getContentResolver(), XIAOAI_KEY));
         } catch (SecurityException restricted) {
+            // Restricted reads must not look like a cleared shortcut.
             Log.w(TAG, "step=xiaoai_key result=READ_RESTRICTED");
-            return false;
+            return googleIsSelected(context);
         }
     }
 

@@ -92,8 +92,7 @@ public final class TemporaryWireless extends BroadcastReceiver {
                     Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1;
             // Circle-only and power-only restores do not need either Xiaomi setting.
             boolean wantsVoice = XiaoAiRelay.voiceEnabled(c);
-            boolean voice = wantsVoice && Settings.Global.getInt(c.getContentResolver(), "voice_trigger_enabled", 0) == 1
-                    && Settings.Secure.getInt(c.getContentResolver(), "global_voice_trigger_enabled", 0) == 1;
+            boolean voice = wantsVoice && XiaomiDevice.voiceTriggerOn(c.getContentResolver());
             if (!mayOpen(state(c), unlocked, wifi, dev, wantsVoice, voice, RelayRestore.enabled(c)
                     && PowerFixSettings.hasPermission(c) && AdbIdentity.saved(c) && XiaoAiRelay.canStart(c))) {
                 log("wifi_guard", "SKIP");

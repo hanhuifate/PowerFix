@@ -169,7 +169,7 @@ public final class BootActivity extends Activity {
         ui.section(panel, "唤醒方式");
         power = setting(panel, "长按电源键");
         assistant = setting(panel, "数字助理");
-        if(PowerFixSettings.isHyperOs()) {
+        if(PowerFixSettings.isXiaomi()) {
             shortcutHelp=ui.link(panel,"关闭「长按电源键唤醒小爱」",this::openPowerShortcut);
             ui.body(panel,"请关闭小爱的电源键唤醒，避免按键冲突。要用小爱转接，请保留「语音唤醒」。",0);
         }
@@ -182,12 +182,12 @@ public final class BootActivity extends Activity {
             }
             else if (setup.relayMode()) relay.select(XiaoAiRelay.voiceEnabled(this));
         }
-        if (PowerFixSettings.isHyperOs()) {
+        if (PowerFixSettings.isXiaomi()) {
             LinearLayout lock = ui.disclosure(panel,"息屏唤醒",false);
             ui.body(lock,"长按电源键有声音却没有浮窗？请为 Google 允许「锁屏显示」，再到 Gemini 设置里开启「在锁屏状态下使用 Gemini」。",0);
             ui.external(lock,"打开 Google 锁屏显示权限",this::openLockPermission);
             ui.external(lock,"打开 Gemini",() -> ContactPicker.openGemini(this));
-            if (relay!=null) {
+            if (relay!=null && PowerFixSettings.isHyperOs()) {
                 relay.addLockOption(lock);
                 if(state!=null) relay.selectLock(state.getBoolean("wake_lock_choice",relay.lockSelected()));
             }
@@ -196,7 +196,7 @@ public final class BootActivity extends Activity {
         actionHint = ui.feedback(panel);
         result = ui.feedback(panel);
         apply = ui.primary(panel, "应用设置", this::applySettings);
-        if(PowerFixSettings.isHyperOs()) buildWakeChecks();
+        if(PowerFixSettings.isXiaomi()) buildWakeChecks();
     }
 
     private void buildWakeChecks() {
@@ -285,7 +285,7 @@ public final class BootActivity extends Activity {
         });
         ui.body(repair, "开机时检查设置，之后约每 15 分钟复查。", 0);
         restriction = ui.feedback(repair);
-        if (PowerFixSettings.isHyperOs()) {
+        if (PowerFixSettings.isXiaomi()) {
             ui.external(repair, "允许后台自启动", this::openBackgroundAutostartSettings);
         }
         LinearLayout more = ui.panel(controls, 16);

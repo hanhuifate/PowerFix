@@ -35,7 +35,20 @@ public final class ApplyTest {
         check(!RelayRestore.needsStart(true, true, true, true, false, 3));
         check(XiaoAiRelay.voiceStatus(null).isEmpty());
         check(XiaoAiRelay.voiceStatus("unknown").isEmpty());
-        check(WirelessAdbSetup.RelayFailure.reason("EXIT_11").contains("快捷方式"));
+        check(WirelessAdbSetup.RelayFailure.reason("EXIT_11").contains("快捷方式")
+                || WirelessAdbSetup.RelayFailure.reason("EXIT_11").contains("数字助理"));
+        check(XiaomiDevice.family("Xiaomi", "Xiaomi"));
+        check(XiaomiDevice.family("Xiaomi", "Redmi"));
+        check(XiaomiDevice.family("blackshark", "blackshark"));
+        check(!XiaomiDevice.family("Google", "google"));
+        check(XiaomiDevice.hyperOsIncremental("OS3.0.2.0.WPRCNXM"));
+        check(XiaomiDevice.hyperOsIncremental("V816.0.7.0.UNACNXM"));
+        check(!XiaomiDevice.hyperOsIncremental("V14.0.8.0.TKHCNXM"));
+        check(XiaomiDevice.relayShortcutReady("none"));
+        check(XiaomiDevice.relayShortcutReady("launch_google_search"));
+        check(!XiaomiDevice.relayShortcutReady("launch_voice_assistant"));
+        check(!XiaomiDevice.relayShortcutReady("custom"));
+        check(!XiaomiDevice.relayShortcutReady(null));
         check(WirelessAdbSetup.RelayFailure.reason("EXIT_12").contains("时长"));
         check(WirelessAdbSetup.RelayFailure.reason("EXIT_13").contains("550"));
         check(!WirelessAdbSetup.RelayFailure.reason("arbitrary output").contains("arbitrary"));

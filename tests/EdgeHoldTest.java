@@ -71,6 +71,10 @@ public final class EdgeHoldTest {
         check(h.deadline()==0);
         h=down(72000,318000); h.cancel(); h.event(0,0,0,980);
         check(h.deadline()==0);
-        System.out.println("EdgeHold: portrait, both landscapes, rotation mismatch, three durations, drift, swipe, multi-touch, release and drop passed");
+        h=new EdgeHold(EdgeHold.STANDARD,0,0,144000,320000);
+        h.event(3,47,1,0); h.event(3,57,10,0);
+        h.event(3,53,72000,0); h.event(3,54,317000,0); h.event(0,0,0,0);
+        check(h.deadline()==520 && h.matchesRotation(0));
+        System.out.println("EdgeHold: portrait, both landscapes, rotation mismatch, three durations, drift, swipe, multi-touch, release, drop and nonzero slot passed");
     }
 }

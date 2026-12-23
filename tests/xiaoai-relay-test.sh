@@ -65,6 +65,8 @@ after_stop='' input_result=0
 ready && power_ready || fail "valid power assistant"
 if power_value=1 power_ready; then fail "wrong action"; fi
 if shortcut=launch_voice_assistant power_ready; then fail "XiaoAi conflict"; fi
+shortcut=launch_google_search power_ready || fail "google assistant shortcut"
+if shortcut=null power_ready; then fail "unset shortcut"; fi
 if duration=750 power_ready; then fail "longer hold"; fi
 default_hold=500 duration=null power_ready || fail "valid framework duration"
 if default_hold=700 duration=null power_ready; then fail "long framework duration"; fi
@@ -92,6 +94,7 @@ assert_replay "" "$alt_pre" "D/Other: startVoiceService bundle:"
 report_voice=1 locked=true assert_replay "SCREEN_GUARD" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 assistant=other assert_replay "ASSISTANT_GUARD" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 shortcut=custom assert_replay "POWER_GUARD" "$alt_pre" "$alt_wake" "$ping"
+report_voice=1 shortcut=launch_google_search assert_replay "stop power_hold SENT" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 mode=MODE_IN_CALL assert_replay "AUDIO_GUARD" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 assert_replay "IDLE" "$ping"
 report_voice=1 assert_replay "PRE" "$pre" "$ping"

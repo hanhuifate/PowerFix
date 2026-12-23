@@ -33,8 +33,12 @@ final class TouchPanel {
                 else { y=min; h=max-min+1; }
             }
             if (w<100 || h<100) continue;
-            if (found!=null) return null;
-            found=new TouchPanel(path,x,y,w,h);
+            TouchPanel candidate=new TouchPanel(path,x,y,w,h);
+            // Foldables and cover screens can expose more than one direct panel.
+            // Keep the largest panel so Circle to Search can still start.
+            if (found==null || (long)candidate.width*candidate.height > (long)found.width*found.height) {
+                found=candidate;
+            }
         }
         return found;
     }

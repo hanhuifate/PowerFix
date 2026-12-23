@@ -59,7 +59,8 @@ final class XiaoAiRelay {
         try {
             for (String pkg : new String[]{"com.miui.voicetrigger", "com.miui.voiceassist"}) {
                 ApplicationInfo app = context.getPackageManager().getApplicationInfo(pkg, 0);
-                if (!app.enabled || (app.flags & ApplicationInfo.FLAG_SYSTEM) == 0) return false;
+                if (!app.enabled || (app.flags & (ApplicationInfo.FLAG_SYSTEM
+                        | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0) return false;
             }
             return true;
         } catch (android.content.pm.PackageManager.NameNotFoundException unavailable) {
@@ -96,7 +97,7 @@ final class XiaoAiRelay {
                 + "if active; then echo CIRCLE; else echo TIMEOUT; fi; exit 0; fi; "
                 + "n=$((n+1)); sleep 0.2; done; "
                 + (voice ? "if dumpsys activity services com.miui.voicetrigger | grep -q -F "
-                + "'u0 com.miui.voicetrigger/.VoiceTriggerService'; then echo RUNNING; else echo WAITING; fi" : "echo RUNNING");
+                + "'com.miui.voicetrigger/.VoiceTriggerService'; then echo RUNNING; else echo WAITING; fi" : "echo RUNNING");
     }
 
     private static final String LOCK_WAKE="relay_lock_wake";

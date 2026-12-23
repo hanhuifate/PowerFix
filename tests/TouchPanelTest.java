@@ -30,12 +30,15 @@ public final class TouchPanelTest {
                 press(p,ms,1,1,h/2);
                 press(p,ms,3,w-1,h/2);
             }
-            check(TouchPanel.find(block+report(12,0,0,w,h))==null);
+            TouchPanel larger=TouchPanel.find(block+report(12,0,0,w+80,h+80));
+            check(larger!=null && larger.path.equals("/dev/input/event12") && larger.width==w+80 && larger.height==h+80);
+            TouchPanel same=TouchPanel.find(block+report(12,0,0,w,h));
+            check(same!=null && same.path.equals("/dev/input/event10"));
             check(TouchPanel.find(block.replace("ABS_MT_SLOT","ABS_X"))==null);
             check(TouchPanel.find(block.replace("ABS_MT_POSITION_X","ABS_MISC"))==null);
             check(TouchPanel.find(block.replace("event10","event10x"))==null);
         }
         check(TouchPanel.find(other)==null);
-        System.out.println("TouchPanel: six axis ranges, nonzero origins, three orientations, three delays and invalid devices passed");
+        System.out.println("TouchPanel: six axis ranges, nonzero origins, three orientations, three delays, dual panels and invalid devices passed");
     }
 }
