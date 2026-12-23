@@ -271,6 +271,33 @@ final class WirelessAdbSetup {
         if (manualPort != 0) {
             return new Endpoint(InetAddress.getLoopbackAddress(), manualPort);
         }
+        // The local TLS service can appear after discovery started, especially at boot.
+        // Restart discovery once within the existing timeout. Never repeat pairing or authorization.
+        boolean connect = AdbMdns.SERVICE_TYPE_TLS_CONNECT.equals(serviceType);
+        boolean waiting = connect && !restoring && PairingPanel.wirelessOff(context);
+        boolean retry = connect && relay;
+        if (retry && waiting) {
+            long deadline = SystemClock.elapsedRealtime() + 46_000;
+            while (PairingPanel.wirelessOff(context) && SystemClock.elapsedRealtime() < deadline) {
+                checkActive();
+                Thread.sleep(500);
+            }
+        }
+        Endpoint endpoint = discover(context, serviceType, retry ? 4 : (waiting ? 55 : 9));
+        if (endpoint == null && retry) {
+            checkActive();
+            log("discover " + serviceType, "RETRY");
+            endpoint = discover(context, serviceType, 5);
+        }
+        checkActive();
+        if (endpoint == null || !isLocal(endpoint.address)) {
+            throw new IOException("Local Android wireless debugging service was not found");
+        }
+        log("discover " + serviceType, "OK");
+        return endpoint;
+    }
+
+    private Endpoint discover(Context context, String serviceType, int seconds) throws InterruptedException {
         log("discover " + serviceType, "BEGIN");
         ArrayBlockingQueue<Endpoint> endpoints = new ArrayBlockingQueue<>(1);
         AdbMdns discovery = new AdbMdns(context, serviceType, (address, port) -> {
@@ -280,15 +307,7 @@ final class WirelessAdbSetup {
         });
         try {
             discovery.start();
-            // One user action can open Settings and wait for the local TLS service to appear.
-            int seconds = !restoring && AdbMdns.SERVICE_TYPE_TLS_CONNECT.equals(serviceType)
-                    && PairingPanel.wirelessOff(context) ? 55 : 9;
-            Endpoint endpoint = endpoints.poll(seconds, TimeUnit.SECONDS);
-            if (endpoint == null || !isLocal(endpoint.address)) {
-                throw new IOException("Local Android wireless debugging service was not found");
-            }
-            log("discover " + serviceType, "OK");
-            return endpoint;
+            return endpoints.poll(seconds, TimeUnit.SECONDS);
         } finally {
             discovery.stop();
             log("discovery_cleanup", "DONE");

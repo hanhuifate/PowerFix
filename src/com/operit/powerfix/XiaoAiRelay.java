@@ -72,8 +72,8 @@ final class XiaoAiRelay {
                 + "if ! active; then /system/bin/nohup /system/bin/sh -c '" + script.replace("'", "'\\''")
                 + "' PowerFix-XiaoAi " + mode + " </dev/null >/dev/null 2>&1 & "
                 + "pid=$!; sleep 1; kill -0 \"$pid\" 2>/dev/null || exit 1; fi; "
-                + "active || exit 1; "
-                + (circleEnabled(context) ? "pidof pf-circle >/dev/null || exit 1; " : "")
+                + "ready() { active" + (circleEnabled(context) ? " && pidof pf-circle >/dev/null" : "") + "; }; "
+                + "n=0; until ready; do [ \"$n\" -lt 10 ] || exit 1; n=$((n+1)); sleep 0.2; done; "
                 + (voice ? "if dumpsys activity services com.miui.voicetrigger | grep -q -F "
                 + "'u0 com.miui.voicetrigger/.VoiceTriggerService'; then echo RUNNING; else echo WAITING; fi" : "echo RUNNING");
     }
@@ -127,6 +127,22 @@ final class XiaoAiRelay {
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean attached, running, stopping;
     private final Runnable noResponse = this::noResponse;
+    static String voiceStatus(String result) {
+        if (result == null) return "";
+        switch (result) {
+            case "IDLE": return "本次启动后尚未收到可识别的小爱唤醒事件。";
+            case "PRE": return "收到语音检测信号，尚未收到小爱的启动事件。";
+            case "WINDOW_ONLY": return "检测到小爱浮窗，未识别到对应的启动事件。";
+            case "WINDOW_OPEN": return "小爱浮窗已打开。为保护上滑手势，本次未转接。";
+            case "LATE": return "系统检查超时。为保护上滑手势，本次未转接。";
+            case "GUARD": case "RECHECK": return "唤醒条件未通过。请解锁、结束通话并检查默认助理和电源键设置。";
+            case "WAKE_FAILED": case "NOT_AWAKE": return "未能唤亮屏幕。请检查息屏唤醒设置。";
+            case "STOP_FAILED": return "系统未允许关闭小爱，本次未转接。";
+            case "INPUT_FAILED": return "系统拒绝了电源键模拟。";
+            case "SENT": return "已发出唤醒请求。如仍出现小爱，请检查长按电源键唤醒设置。";
+            default: return "";
+        }
+    }
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!STATUS.equals(intent.getAction()) || !intent.hasExtra("running")) return;
@@ -146,6 +162,10 @@ final class XiaoAiRelay {
                     : voiceEnabled(activity) ? "小爱转接运行中。" : lockEnabled(activity) ? "息屏长按补救已启动。" : "";
             if (circleRunning) message += "即圈即搜运行中 · " + savedHold(activity) + " 毫秒。";
             if (active && !waiting && !circleFailed) message += "可关闭无线调试。";
+            if (active && voiceEnabled(activity)) {
+                String detail = voiceStatus(intent.getStringExtra("voice_result"));
+                if (!detail.isEmpty()) message += "\n" + detail;
+            }
             ui.show(status, message, waiting || circleFailed ? ui.danger : active ? ui.success : ui.secondary);
             refresh.run();
         }
@@ -308,12 +328,12 @@ final class XiaoAiRelay {
         if (wasStopping) {
             ui.show(status, "未收到停止确认，可重新检查。", ui.secondary);
         } else if (RelayRestore.enabled(activity) && TemporaryWireless.optedIn(activity)) {
-            ui.show(status, TemporaryWireless.busy() ? "正在恢复转接…"
+            ui.show(status, TemporaryWireless.busy() ? "正在恢复唤醒设置…"
                     : TemporaryWireless.due(activity) ? "等待解锁并连接 Wi-Fi 后恢复。"
-                    : "暂未检测到转接，请检查无线调试的网络授权。", ui.primary);
+                    : "未检测到唤醒脚本。请打开无线调试，点「应用设置」重连。", ui.primary);
         } else if (RelayRestore.enabled(activity)) {
-            ui.show(status, PairingPanel.wirelessOff(activity) ? "等待开启无线调试以恢复转接。"
-                    : "暂未检测到转接，可点「应用设置」重试。", ui.primary);
+            ui.show(status, PairingPanel.wirelessOff(activity) ? "请开启无线调试，再点「应用设置」恢复。"
+                    : "暂未检测到唤醒脚本，可点「应用设置」重试。", ui.primary);
         } else {
             ui.show(status, "", ui.secondary);
         }

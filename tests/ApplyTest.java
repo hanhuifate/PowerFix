@@ -33,6 +33,12 @@ public final class ApplyTest {
         check(!RelayRestore.needsStart(true, true, true, false, false, 0));
         check(!RelayRestore.needsStart(true, true, true, true, true, 0));
         check(!RelayRestore.needsStart(true, true, true, true, false, 3));
+        check(XiaoAiRelay.voiceStatus(null).isEmpty());
+        check(XiaoAiRelay.voiceStatus("unknown").isEmpty());
+        for (String event : new String[]{"IDLE", "PRE", "WINDOW_ONLY", "WINDOW_OPEN", "LATE",
+                "GUARD", "RECHECK", "WAKE_FAILED", "NOT_AWAKE", "STOP_FAILED", "INPUT_FAILED", "SENT"}) {
+            check(!XiaoAiRelay.voiceStatus(event).isEmpty());
+        }
         System.out.println(checks + " setup routing checks passed");
     }
 }

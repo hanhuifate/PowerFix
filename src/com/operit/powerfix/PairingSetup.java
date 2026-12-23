@@ -178,13 +178,13 @@ final class PairingSetup {
             case PAIR:
                 return "配对未通过。请重新获取六位码，手填端口时也要换成新弹窗里的端口。";
             case DISCOVER_CONNECT:
-                return "没找到本机连接端口。请开启无线调试后重连，或手动填写连接端口。";
+                return "未找到连接端口。请填写无线调试主页「IP 地址和端口」冒号后的数字，点「使用已有配对连接」。";
             case CONNECT:
                 return "连接失败。请检查无线调试与连接端口。如果系统已移除 PowerFix，请重新配对。";
             case GRANT:
                 return "系统未授予写入权限。请检查调试授权限制，或按使用指南用电脑授权。";
             case RELAY:
-                return "电源键已设置。唤醒脚本未启动，请确认默认助理是 Google。使用小爱转接时还需开启小爱语音唤醒。";
+                return "已连上无线调试，但未确认唤醒脚本启动。请检查 Google 默认助理和已选唤醒方式，无需重新配对。";
             default:
                 return PowerFixSettings.hasPermission(context)
                         ? "已获写入权限。请在系统中选好可用的数字助理，再点「应用设置」。"

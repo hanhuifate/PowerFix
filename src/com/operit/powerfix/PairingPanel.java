@@ -80,6 +80,9 @@ final class PairingPanel {
             return;
         }
         if (AdbIdentity.saved(activity)) {
+            // Manual setup cancels automatic restore. Close its temporary switch BEFORE
+            // deciding whether to open Settings, or the user can be left waiting with ADB off.
+            if (TemporaryWireless.busy()) RelayRestore.cancelJob(activity);
             boolean openSettings = wirelessOff(activity);
             if (submit(null) && openSettings) openWireless();
         } else {

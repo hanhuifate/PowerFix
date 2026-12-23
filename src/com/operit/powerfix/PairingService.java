@@ -83,7 +83,7 @@ public final class PairingService extends Service {
                 .setAllowFreeFormInput(true).build();
         action.addRemoteInput(input).setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY);
         if (Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true);
-        String title = relay ? "设置电源键和小爱转接" : "设置电源键";
+        String title = relay ? "应用唤醒设置" : "设置电源键";
         String body = "保留系统配对弹窗，在此输入六位码。发送后自动应用。";
         Notification n = notice(c, title, hint == null ? body : hint)
                 .addAction(action.build()).setTimeoutAfter(MAX_WAIT).build();
@@ -153,7 +153,7 @@ public final class PairingService extends Service {
         int port = intent.getIntExtra("port", 0);
         int connect = intent.getIntExtra("connect", 0);
         String code = intent.getStringExtra(CODE);
-        Notification.Builder active = notice(this, relay ? "正在设置电源键和小爱转接" : "正在设置电源键",
+        Notification.Builder active = notice(this, relay ? "正在应用唤醒设置" : "正在设置电源键",
                 PairingPanel.wirelessOff(this) ? "请打开无线调试，随后自动应用。" : "连接完成后会自动应用。").setOngoing(true);
         if (Build.VERSION.SDK_INT >= 31) {
             active.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);

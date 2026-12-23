@@ -17,11 +17,13 @@ public final class TemporaryWirelessTest {
         check(!TemporaryWireless.owns(7, 8));
         check(TemporaryWireless.owns(8, 8));
         check(!TemporaryWireless.owns(-1, 8));
-        for (int flags = 0; flags < 32; flags++) {
+        for (int flags = 0; flags < 64; flags++) {
             for (int state = -1; state <= 1; state++) {
+                boolean wantsVoice = (flags & 32) != 0;
                 boolean allowed = TemporaryWireless.mayOpen(state, (flags & 1) != 0,
-                        (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, (flags & 16) != 0);
-                check(allowed == (flags == 31 && state == 0));
+                        (flags & 2) != 0, (flags & 4) != 0, wantsVoice, (flags & 8) != 0, (flags & 16) != 0);
+                int required = wantsVoice ? 63 : 23;
+                check(allowed == ((flags & required) == required && state == 0));
             }
         }
         System.out.println(n + " temporary wireless checks passed");

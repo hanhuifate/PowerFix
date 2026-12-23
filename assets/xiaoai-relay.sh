@@ -41,7 +41,7 @@ notify() {
     circle_alive=false
     if [ "$1" = true ] && [ -n "${circle_pid:-}" ] && kill -0 "$circle_pid" 2>/dev/null; then circle_alive=true; fi
     cmd activity broadcast --user 0 --receiver-registered-only -a "$pf.RELAY_STATUS" \
-        -p "$pf" --ez running "$1" --ez detector "$detector" --ez circle "$circle_alive" >/dev/null
+        -p "$pf" --ez running "$1" --ez detector "$detector" --ez circle "$circle_alive" --es voice_result "$voice_result" >/dev/null
 }
 # The lock screen remains in charge. Never dismiss it or operate apps behind it.
 screen_route() {
@@ -98,7 +98,12 @@ ticks() {
     now=$((${up%.*}*100+1${up#*.}-100))
 }
 skip() {
-    log -p i -t PowerFixRelay "trigger=xiaoai step=skip result=$1"
+    if [ "${source_mode:-voice}" = voice ]; then voice_result=$1; fi
+    if [ "${source_mode:-voice}" = power ]; then
+        log -p i -t PowerFixRelay "trigger=power step=skip result=$1"
+    else
+        log -p i -t PowerFixRelay "trigger=xiaoai step=skip result=$1"
+    fi
 }
 launch() {
     # Never inject a touch, Back or a second power press, even on failure.
@@ -119,6 +124,9 @@ launch() {
     if [ "${1:-voice}" = power ] && [ "$screen" != locked ]; then skip NOT_LOCKED; return; fi
     status=0
     cmd input keyevent --duration 650 KEYCODE_POWER || status=$?
+    if [ "${1:-voice}" = voice ]; then
+        if [ "$status" = 0 ]; then voice_result=SENT; else voice_result=INPUT_FAILED; fi
+    fi
     log -p i -t PowerFixRelay "trigger=${1:-xiaoai} step=input route=power exit=$status screen=$screen"
 }
 detector_ready() {
@@ -158,10 +166,12 @@ if [ "$allow_circle" = 1 ]; then
     fi
 fi
 last=-300
+voice_result=IDLE
+source_mode=voice
 power_at=-300
 checked=-300
 shown=-300
-# K80 dispatch sometimes arrives 280-400 ms after recognition. Reuse the
+# Dispatch can arrive well after recognition. Reuse the
 # in-flight check, then revalidate before injecting the power key.
 valid_for=55
 while IFS= read -pr line; do
@@ -182,23 +192,27 @@ while IFS= read -pr line; do
             ticks
             held=$((now-power_at))
             power_at=-300
-            # K80 ignores the long press that woke the display. Only recover
+            # Some systems ignore the long press that woke the display. Only recover
             # an unhandled, bounded hold released on an already lit keyguard.
             [ "$held" -ge 65 ] && [ "$held" -le 300 ] || continue
             [ $((now-last)) -ge 150 ] || continue
             screen_route && [ "$screen" = locked ] || continue
             last=$now
+            source_mode=power
             launch power
+            source_mode=voice
             continue ;;
         'I/VA_FloatManager: addRootLayout:'*)
             unset line
             ticks
             shown=$now
+            if [ "$voice_result" = IDLE ] || [ "$voice_result" = PRE ]; then voice_result=WINDOW_ONLY; fi
             continue ;;
         'I/VT_LegacyWakeupSession: onRecognition: recognitionEvent'*|'I/VT_VoiceAssistStartUtils: notifyPreWakeup bundle:'*)
             [ "$voice" = true ] || continue
             unset line
             ticks
+            voice_result=PRE
             if [ $((now-checked)) -gt "$valid_for" ]; then
                 preflight & checking=$!
                 checked=$now

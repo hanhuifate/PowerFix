@@ -18,7 +18,7 @@ ticks() { now=$clock; }
 log() {
     case "$*" in
         "-p i -t PowerFixRelay trigger=power step=input route=power exit="*|"-p i -t PowerFixRelay trigger=xiaoai step=input route=power exit="*) ;;
-        "-p i -t PowerFixRelay trigger=xiaoai step=skip result="*) ;;
+        "-p i -t PowerFixRelay trigger=xiaoai step=skip result="*|"-p i -t PowerFixRelay trigger=power step=skip result="*) ;;
         *) fail "bad log" ;;
     esac
 }
@@ -33,7 +33,8 @@ cmd() {
         "settings --user 0 get global power_button_long_press_duration_ms") echo "$duration" ;;
         "input keyevent --duration 650 KEYCODE_POWER") echo power_hold; return "$input_result" ;;
         "activity stop-app --user 0 com.miui.voiceassist") echo stop; case "$after_stop" in lock) locked=true ;; conflict) shortcut=custom ;; fail) return 1 ;; esac ;;
-        "activity broadcast "*"$pf.RELAY_STATUS -p $pf --ez running "*" --ez detector "*) echo "status ${12} ${15}" >&3 ;;
+        "activity broadcast "*"$pf.RELAY_STATUS -p $pf --ez running "*" --ez detector "*)
+            if [ "${report_voice:-0}" = 1 ]; then echo "${21}" >&3; else echo "status ${12} ${15}" >&3; fi ;;
         *) echo "unexpected: $*" >&3; return 1 ;;
     esac
 }
@@ -75,6 +76,13 @@ assert_replay() {
     count=$((count+1))
 }
 assert_replay "" "$pre" "ignored"
+report_voice=1 assert_replay "IDLE" "$ping"
+report_voice=1 assert_replay "PRE" "$pre" "$ping"
+report_voice=1 assert_replay "WINDOW_ONLY" "$pre" "$added" "$ping"
+report_voice=1 assert_replay "stop power_hold SENT" "$pre" "$wake" "$ping"
+report_voice=1 assert_replay "WINDOW_OPEN" "$added" "$wake" "$ping"
+report_voice=1 mode=MODE_IN_CALL assert_replay "GUARD" "$wake" "$ping"
+report_voice=1 input_result=1 assert_replay "stop power_hold INPUT_FAILED" "$wake" "$ping"
 assert_replay "" "I/Other: startVoiceService bundle:" "D/VT_VoiceAssistStartUtils: startVoiceService bundle:"
 assert_replay "stop power_hold" "$wake"
 assert_replay "stop power_hold" "$pre" "$pre" "$wake" "$wake"
