@@ -162,13 +162,46 @@ final class WirelessAdbSetup {
                 || selected == Selection.GOOGLE_NOT_INSTALLED;
     }
 
+    static final class RelayFailure extends IOException {
+        RelayFailure(String result) {
+            super(reason(result));
+        }
+        // Only display known outcomes. Do not include shell output or account/device details.
+        static String reason(String result) {
+            switch (result) {
+                case "USER": return "请在 Android 11 及以上的主用户下应用设置。";
+                case "ASSISTANT": return "系统的助理组件未指向 Google，请在默认数字助理中重新选择 Google。";
+                case "SERVICE": return "Google 语音交互服务与默认助理不一致或服务不可用。";
+                case "ROLE": return "系统助理角色未返回 Google，请重新选择默认数字助理。";
+                case "ROLE_READ": return "无法读取系统的默认助理角色。";
+                case "COMPONENT": return "未找到启用的小爱系统组件，请检查语音唤醒和小爱助手。";
+                case "LOCK": return "系统不支持息屏补救，请关闭该选项后重试。";
+                case "EXIT_2": return "辅助进程的运行身份或系统版本不符合要求。";
+                case "EXIT_3": return "无法确认唤醒组件的应用身份。请单独启用小爱转接或圈搜排查。";
+                case "EXIT_4": return "系统未允许辅助进程读取 PowerFix 安装包。";
+                case "EXIT_5": return "唤醒脚本的运行锁被占用或无法访问，请稍后重试。";
+                case "EXIT_6": return "脚本未能核对 Google 助理与语音服务，请检查默认助理。";
+                case "EXIT_7": case "CIRCLE": return "未检测到圈搜进程。请先关闭圈搜，再单独应用小爱转接。";
+                case "EXIT_10": return "系统没有保留长按电源键唤起数字助理的设置。";
+                case "EXIT_11": return "系统未确认电源键快捷方式已关闭。请检查「长按电源键唤醒小爱」，保留语音唤醒。";
+                case "EXIT_12": return "无法读取电源键长按时长，已暂停模拟按键，避免误锁屏。";
+                case "EXIT_13": return "电源键长按时长超过 550 毫秒，已暂停模拟按键，避免误锁屏。";
+                case "EXIT_14": return "系统未确认小爱语音唤醒已开启。";
+                case "TIMEOUT": return "唤醒脚本在启动期限内未就绪，请稍后回首页检查状态。";
+                default: return "未收到脚本的有效启动结果。请分别开启小爱转接和圈搜排查。";
+            }
+        }
+    }
+
     private Selection startRelay(Context context, AdbConnection shell, Consumer<Stage> progress) throws Exception {
         progress.accept(Stage.RELAY);
         checkActive();
-        if (!XiaoAiRelay.canStart(context)
-                || !PowerFixSettings.GOOGLE_PACKAGE.equals(runSetupCommand(shell, READ_ROLE).trim())) {
-            throw new IOException("Relay prerequisites not met");
-        }
+        String block = XiaoAiRelay.startupBlock(context);
+        if (block != null) throw new RelayFailure(block);
+        String role;
+        try { role = runSetupCommand(shell, READ_ROLE).trim(); }
+        catch (IOException unavailable) { throw new RelayFailure("ROLE_READ"); }
+        if (!PowerFixSettings.GOOGLE_PACKAGE.equals(role)) throw new RelayFailure("ROLE");
         checkActive();
         String state = runSetupCommand(shell, XiaoAiRelay.command(context)).trim();
         Selection outcome;
@@ -178,7 +211,7 @@ final class WirelessAdbSetup {
                 outcome = warmDetector(context, shell) ? Selection.RELAY : Selection.WAITING_DETECTOR;
                 break;
             case "OFF": outcome = Selection.DETECTOR_OFF; break;
-            default: throw new IOException("Relay did not confirm startup");
+            default: throw new RelayFailure(state);
         }
         log("relay", outcome.name());
         return outcome;

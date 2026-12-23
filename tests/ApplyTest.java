@@ -35,6 +35,10 @@ public final class ApplyTest {
         check(!RelayRestore.needsStart(true, true, true, true, false, 3));
         check(XiaoAiRelay.voiceStatus(null).isEmpty());
         check(XiaoAiRelay.voiceStatus("unknown").isEmpty());
+        check(WirelessAdbSetup.RelayFailure.reason("EXIT_11").contains("快捷方式"));
+        check(WirelessAdbSetup.RelayFailure.reason("EXIT_12").contains("时长"));
+        check(WirelessAdbSetup.RelayFailure.reason("EXIT_13").contains("550"));
+        check(!WirelessAdbSetup.RelayFailure.reason("arbitrary output").contains("arbitrary"));
         for (String event : new String[]{"IDLE", "PRE", "WINDOW_ONLY", "WINDOW_OPEN", "LATE",
                 "GUARD", "RECHECK", "WAKE_FAILED", "NOT_AWAKE", "STOP_FAILED", "INPUT_FAILED", "SENT"}) {
             check(!XiaoAiRelay.voiceStatus(event).isEmpty());

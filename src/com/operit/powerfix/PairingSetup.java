@@ -156,6 +156,9 @@ final class PairingSetup {
             } else {
                 finish(request, "已自动应用设置，可关闭无线调试。", false);
             }
+        } catch (WirelessAdbSetup.RelayFailure error) {
+            WirelessAdbSetup.log("relay", error.getMessage());
+            finish(request, "已连上无线调试。" + error.getMessage() + "无需重新配对。", true);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             WirelessAdbSetup.log("setup", "CANCELLED");
@@ -184,7 +187,7 @@ final class PairingSetup {
             case GRANT:
                 return "系统未授予写入权限。请检查调试授权限制，或按使用指南用电脑授权。";
             case RELAY:
-                return "已连上无线调试，但未确认唤醒脚本启动。请检查 Google 默认助理和已选唤醒方式，无需重新配对。";
+                return "已连上无线调试，但启动命令未完成。请保持连接，稍后点「连接并应用」。";
             default:
                 return PowerFixSettings.hasPermission(context)
                         ? "已获写入权限。请在系统中选好可用的数字助理，再点「应用设置」。"

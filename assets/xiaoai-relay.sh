@@ -8,6 +8,7 @@ pf=com.operit.powerfix
 voice=true
 allow_lock=$2
 allow_circle=${3:-0}
+default_hold=${5:-0}
 case "${4:-520}" in 350|800) hold_ms=$4 ;; *) hold_ms=520 ;; esac
 [ "$1" != power_only ] || voice=false
 vt=com.miui.voicetrigger
@@ -67,12 +68,19 @@ screen_route() {
     esac
 }
 power_ready() {
+    power_error=10
     [ "$(cmd settings --user 0 get global power_button_long_press)" = 5 ] || return 1
+    power_error=11
     [ "$(cmd settings --user 0 get system long_press_power_key)" = none ] || return 1
     # Never inject a short press if the user's configured hold time exceeds ours.
-    hold=$(cmd settings --user 0 get global power_button_long_press_duration_ms)
+    power_error=12
+    hold=$(cmd settings --user 0 get global power_button_long_press_duration_ms) || return 1
+    # An absent override uses the framework resource resolved on this device.
+    if [ "$hold" = null ]; then hold=${default_hold:-0}; fi
     case "$hold" in ''|*[!0-9]*) return 1 ;; esac
-    [ "$hold" -gt 0 ] && [ "$hold" -le 550 ]
+    [ "$hold" -gt 0 ] || return 1
+    power_error=13
+    [ "$hold" -le 550 ]
 }
 ready() {
     [ "$(cmd settings --user 0 get secure assistant)" = "$g" ] &&
@@ -136,12 +144,12 @@ detector_ready() {
 # Locked use requires first unlock after boot, opt-in, and Google lock-screen permission.
 ready || exit 6
 if [ "$voice" = true ] || [ "$allow_lock" = 1 ]; then
-    power_ready || exit 6
+    power_ready || exit "${power_error:-6}"
 elif [ "$allow_circle" != 1 ]; then
     exit 6
 fi
 if [ "$voice" = true ]; then
-    [ "$(cmd settings get global voice_trigger_enabled)" = 1 ] || exit 6
+    [ "$(cmd settings get global voice_trigger_enabled)" = 1 ] || exit 14
 fi
 t=$(date +%s.%3N)
 logcat -b main -b system -b events -v tag -T "$t" --uid="$uids" \

@@ -66,6 +66,10 @@ ready && power_ready || fail "valid power assistant"
 if power_value=1 power_ready; then fail "wrong action"; fi
 if shortcut=launch_voice_assistant power_ready; then fail "XiaoAi conflict"; fi
 if duration=750 power_ready; then fail "longer hold"; fi
+default_hold=500 duration=null power_ready || fail "valid framework duration"
+if default_hold=700 duration=null power_ready; then fail "long framework duration"; fi
+if default_hold=400 duration=800 power_ready; then fail "explicit override takes priority"; fi
+if default_hold=400 duration=broken power_ready; then fail "invalid setting"; fi
 count=0
 assert_replay() {
     local expected=$1 actual
@@ -97,6 +101,9 @@ shortcut=custom assert_replay "" "$wake"
 power_value=1 assert_replay "" "$wake"
 duration=900 assert_replay "" "$wake"
 duration=null assert_replay "" "$wake"
+duration=null default_hold=500 assert_replay "stop power_hold" "$wake"
+duration=null default_hold=551 assert_replay "" "$wake"
+duration=900 default_hold=400 assert_replay "" "$wake"
 duration=0 assert_replay "" "$wake"
 mode=MODE_ASSISTANT_CONVERSATION assert_replay "" "$wake"
 mode=MODE_IN_CALL assert_replay "" "$pre" "$wake"

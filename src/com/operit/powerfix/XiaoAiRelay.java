@@ -33,11 +33,26 @@ final class XiaoAiRelay {
     }
 
     static boolean canStart(Context context) {
-        return supported() && PowerFixSettings.canChooseDefault(context)
-                && PowerFixSettings.googleIsSelected(context)
-                && PowerFixSettings.serviceMatchesAssistant(context)
-                && (!voiceEnabled(context) || hasXiaoAi(context))
-                && (!lockEnabled(context) || PowerFixSettings.isHyperOs());
+        return startupBlock(context) == null;
+    }
+
+    static String startupBlock(Context context) {
+        if (!supported() || !PowerFixSettings.canChooseDefault(context)) return "USER";
+        if (!PowerFixSettings.googleIsSelected(context)) return "ASSISTANT";
+        if (!PowerFixSettings.serviceMatchesAssistant(context)) return "SERVICE";
+        if (voiceEnabled(context) && !hasXiaoAi(context)) return "COMPONENT";
+        if (lockEnabled(context) && !PowerFixSettings.isHyperOs()) return "LOCK";
+        return null;
+    }
+
+    private static int frameworkHold(Context context) {
+        try {
+            android.content.res.Resources res = context.getResources();
+            int id = res.getIdentifier("config_longPressOnPowerDurationMs", "integer", "android");
+            return id == 0 ? 0 : res.getInteger(id);
+        } catch (android.content.res.Resources.NotFoundException | SecurityException unavailable) {
+            return 0;
+        }
     }
 
     static boolean hasXiaoAi(Context context) {
@@ -65,15 +80,21 @@ final class XiaoAiRelay {
         String lock = "/data/local/tmp/powerfix-xiaoai.lock";
         boolean voice = voiceEnabled(context);
         String mode = (voice ? "voice" : "power_only") + (lockEnabled(context) ? " 1" : " 0")
-                + (circleEnabled(context) ? " 1" : " 0") + " " + savedHold(context);
+                + (circleEnabled(context) ? " 1" : " 0") + " " + savedHold(context)
+                + " " + (voice || lockEnabled(context) ? frameworkHold(context) : 0);
         return (voice ? "if [ \"$(cmd settings get global voice_trigger_enabled)\" != 1 ]; then echo OFF; exit 0; fi; " : "")
                 + "active() { [ -f " + lock + " ] && ! flock -n 0 <" + lock + "; }; "
                 + "if active; then log -p i -t PowerFixRelay PF_PING; sleep 0.2; fi; "
                 + "if ! active; then /system/bin/nohup /system/bin/sh -c '" + script.replace("'", "'\\''")
                 + "' PowerFix-XiaoAi " + mode + " </dev/null >/dev/null 2>&1 & "
-                + "pid=$!; sleep 1; kill -0 \"$pid\" 2>/dev/null || exit 1; fi; "
+                + "pid=$!; sleep 1; fi; "
+                + "check_child() { if [ -n \"${pid:-}\" ] && ! kill -0 \"$pid\" 2>/dev/null; then "
+                + "wait \"$pid\"; echo EXIT_$?; exit 0; fi; }; "
+                + "check_child; "
                 + "ready() { active" + (circleEnabled(context) ? " && pidof pf-circle >/dev/null" : "") + "; }; "
-                + "n=0; until ready; do [ \"$n\" -lt 10 ] || exit 1; n=$((n+1)); sleep 0.2; done; "
+                + "n=0; until ready; do check_child; if [ \"$n\" -ge 10 ]; then "
+                + "if active; then echo CIRCLE; else echo TIMEOUT; fi; exit 0; fi; "
+                + "n=$((n+1)); sleep 0.2; done; "
                 + (voice ? "if dumpsys activity services com.miui.voicetrigger | grep -q -F "
                 + "'u0 com.miui.voicetrigger/.VoiceTriggerService'; then echo RUNNING; else echo WAITING; fi" : "echo RUNNING");
     }

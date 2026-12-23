@@ -1,6 +1,6 @@
-# PowerFix v3.6.3.1 测试版使用指南
+# PowerFix v3.6.3.2 测试版使用指南
 
-[下载 v3.6.3.1 测试版 APK](https://github.com/hanhuifate/PowerFix/releases/download/v3.6.3.1-test/PowerFix-v3.6.3.1-test.apk)。从同签名 v3.6.3 直接覆盖即可。测试版版本号较高，系统通常会阻止直接降级。
+[下载 v3.6.3.2 测试版 APK](https://github.com/hanhuifate/PowerFix/releases/download/v3.6.3.2-test/PowerFix-v3.6.3.2-test.apk)。从同签名 v3.6.3 直接覆盖即可。测试版版本号较高，系统通常会阻止直接降级。
 
 [返回项目首页](../README.md) · [手机 MCP 配置与排障](../phone-bridge/README.md) · [下载稳定版 v3.6.3 APK](https://github.com/hanhuifate/PowerFix/releases/download/v3.6.3/PowerFix-v3.6.3.apk)
 
@@ -126,6 +126,10 @@ v3.6.3 在 Android 11 及以上版本显示圈搜入口，请在主用户下使�
 - 想关闭时，取消「小爱转接」并点「应用设置」。如果同时关闭息屏唤醒补救，脚本和重启后的自动恢复都会停止。仅强停 PowerFix 可能留下已启动的脚本。
 
 小米原生检测有约 10 秒间隔。
+
+### 已连上无线调试，但脚本未启动
+
+先只勾选「小爱转接」，暂时关闭圈搜和息屏补救，点「应用设置」。若提示电源键快捷方式冲突，关闭「长按电源键唤醒小爱」，保留小爱语音唤醒。未单独设置长按时长时，PowerFix 会读取系统默认值。若时长无法确认或超过 550 毫秒，脚本会暂停模拟按键，避免误锁屏。请记录页面提示，无需重复配对。
 
 ### 喊话后仍然出现小爱
 
