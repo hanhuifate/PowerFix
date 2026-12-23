@@ -11,6 +11,8 @@ fail() { echo "Failed: $*" >&2; exit 1; }
 grep -Fq 'logcat -b main -b system -b events' "$file" || fail "system wake event missing"
 grep -Fq 'PowerManagerService:I AudioService:D VoiceInteractionManager:D' "$file" || fail "power event filters missing"
 [ -n "$check" ] && [ -n "$loop" ] || fail "missing code"
+detector_check=$(sed -n 's/^    static final String DETECTOR_CHECK = "\(.*\)";$/\1/p' src/com/operit/powerfix/XiaoAiRelay.java)
+[ -n "$detector_check" ] && grep -Fqx "    $detector_check" "$file" || fail "owner detector checks differ"
 pf=com.operit.powerfix
 apk="$file"
 g=google/Assistant
@@ -65,6 +67,8 @@ after_stop='' input_result=0
 ready && power_ready || fail "valid power assistant"
 if power_value=1 power_ready; then fail "wrong action"; fi
 if shortcut=launch_voice_assistant power_ready; then fail "XiaoAi conflict"; fi
+shortcut=launch_google_search power_ready || fail "google assistant shortcut"
+if shortcut=null power_ready; then fail "unset shortcut"; fi
 if duration=750 power_ready; then fail "longer hold"; fi
 default_hold=500 duration=null power_ready || fail "valid framework duration"
 if default_hold=700 duration=null power_ready; then fail "long framework duration"; fi
@@ -92,6 +96,7 @@ assert_replay "" "$alt_pre" "D/Other: startVoiceService bundle:"
 report_voice=1 locked=true assert_replay "SCREEN_GUARD" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 assistant=other assert_replay "ASSISTANT_GUARD" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 shortcut=custom assert_replay "POWER_GUARD" "$alt_pre" "$alt_wake" "$ping"
+report_voice=1 shortcut=launch_google_search assert_replay "stop power_hold SENT" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 mode=MODE_IN_CALL assert_replay "AUDIO_GUARD" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 assert_replay "IDLE" "$ping"
 report_voice=1 assert_replay "PRE" "$pre" "$ping"
@@ -134,6 +139,10 @@ assert_replay "" "$pre" TEST_DELAY TEST_CALL "$wake"
 assert_replay "" "$pre" TEST_DELAY TEST_SWITCH "$wake"
 assert_replay "status true false" "$on" "$ping"
 detector_service='ServiceRecord{123 u0 com.miui.voicetrigger/.VoiceTriggerService}' assert_replay "status true true" "$ping"
+detector_service='ServiceRecord{123 u10 com.miui.voicetrigger/.VoiceTriggerService}' assert_replay "status true false" "$ping"
+detector_service='ServiceRecord{123 u0   com.miui.voicetrigger/com.miui.voicetrigger.VoiceTriggerService extra}' assert_replay "status true true" "$ping"
+detector_service='ServiceRecord{123 u0 com.miui.voicetrigger/.VoiceTriggerServiceStub}' assert_replay "status true false" "$ping"
+detector_service='intent={cmp=com.miui.voicetrigger/.VoiceTriggerService}' assert_replay "status true false" "$ping"
 assert_replay "status true false stop power_hold" "$ping" "$pre" "$wake"
 assert_replay "stop power_hold" "$candidate" TEST_COLD "$wake"
 assert_replay "stop power_hold" "$pre" TEST_LATE "$wake" "$wake"

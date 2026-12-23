@@ -21,7 +21,7 @@ final class WakePermissionRules {
         return null;
     }
     static Boolean xiaoOff(String mode) {
-        if("none".equals(mode)) return true;
+        if(XiaomiDevice.relayShortcutReady(mode)) return true;
         if("launch_voice_assistant".equals(mode)) return false;
         return null;
     }

@@ -19,7 +19,11 @@ final class TouchPanel {
     }
 
     static TouchPanel find(String report) {
-        TouchPanel found = null;
+        return find(report, () -> "");
+    }
+
+    static TouchPanel find(String report, java.util.function.Supplier<String> deviceStates) {
+        java.util.List<TouchPanel> panels = new java.util.ArrayList<>();
         for (String block : report.split("(?m)^add device \\d+:\\s*")) {
             String path = block.split("\\n",2)[0].trim();
             if (!path.matches("/dev/input/event[0-9]+") || !block.contains("INPUT_PROP_DIRECT")
@@ -33,8 +37,19 @@ final class TouchPanel {
                 else { y=min; h=max-min+1; }
             }
             if (w<100 || h<100) continue;
-            if (found!=null) return null;
-            found=new TouchPanel(path,x,y,w,h);
+            panels.add(new TouchPanel(path,x,y,w,h));
+        }
+        if (panels.size() < 2) return panels.isEmpty() ? null : panels.get(0);
+        // Raw axis units differ across controllers. Only use an unambiguous enabled panel.
+        String states=deviceStates.get();
+        TouchPanel found=null;
+        for (TouchPanel panel : panels) {
+            Matcher state=Pattern.compile("(?m)^Path: +"+Pattern.quote(panel.path)+"\\nEnabled: +(true|false)$").matcher(states);
+            if (!state.find()) return null;
+            if ("true".equals(state.group(1))) {
+                if (found!=null) return null;
+                found=panel;
+            }
         }
         return found;
     }

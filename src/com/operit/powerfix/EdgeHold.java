@@ -30,13 +30,17 @@ final class EdgeHold {
         depth = Math.max(1, shorter / 12);
         slop = Math.max(1, (int)(shorter * 5L / 192));
     }
-    private int slot, fingers, x = -1, y = -1, originX, originY;
+    private int slot, activeSlot = -1, fingers, x = -1, y = -1, originX, originY;
     private boolean first, blocked;
     private long deadline;
     private int edge = -1;
 
     private static boolean middle(int value, int length) {
         return value * 100L >= length * 28L && value * 100L < length * 72L;
+    }
+
+    private boolean oneFinger() {
+        return fingers != 0 && (fingers & (fingers - 1)) == 0;
     }
 
     // For 90 and 270 degrees the physical left or right side is the logical bottom.
@@ -73,18 +77,18 @@ final class EdgeHold {
                     fingers &= ~(1 << slot);
                     cancel();
                 } else {
-                    boolean single = fingers == 0 && slot == 0;
+                    boolean single = fingers == 0;
                     fingers |= 1 << slot;
                     cancel();
-                    if (single) { blocked = false; first = true; x = y = -1; }
+                    if (single) { blocked = false; first = true; activeSlot = slot; x = y = -1; }
                 }
-            } else if (!blocked && fingers == 1 && slot == 0) {
+            } else if (!blocked && oneFinger() && slot == activeSlot) {
                 if (code == 53) x = value - minX;
                 if (code == 54) y = value - minY;
             }
             return;
         }
-        if (type != 0 || code != 0 || blocked || fingers != 1) return;
+        if (type != 0 || code != 0 || blocked || !oneFinger()) return;
         if (x < 0 || x >= width || y < 0 || y >= height) { cancel(); return; }
         if (first) {
             first = false;

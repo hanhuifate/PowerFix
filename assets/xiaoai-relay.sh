@@ -71,7 +71,8 @@ power_ready() {
     power_error=10
     [ "$(cmd settings --user 0 get global power_button_long_press)" = 5 ] || return 1
     power_error=11
-    [ "$(cmd settings --user 0 get system long_press_power_key)" = none ] || return 1
+    shortcut=$(cmd settings --user 0 get system long_press_power_key) || return 1
+    [ "$shortcut" = none ] || [ "$shortcut" = launch_google_search ] || return 1
     # Never inject a short press if the user's configured hold time exceeds ours.
     power_error=12
     hold=$(cmd settings --user 0 get global power_button_long_press_duration_ms) || return 1
@@ -138,8 +139,7 @@ launch() {
     log -p i -t PowerFixRelay "trigger=${1:-xiaoai} step=input route=power exit=$status screen=$screen"
 }
 detector_ready() {
-    dumpsys activity services com.miui.voicetrigger 2>/dev/null |
-        grep -q -F 'u0 com.miui.voicetrigger/.VoiceTriggerService'
+    dumpsys activity services com.miui.voicetrigger 2>/dev/null | grep -q -E 'ServiceRecord[{][^}]*[[:space:]]u0[[:space:]]+com[.]miui[.]voicetrigger/(com[.]miui[.]voicetrigger)?[.]VoiceTriggerService([[:space:]}]|$)'
 }
 # Locked use requires first unlock after boot, opt-in, and Google lock-screen permission.
 ready || exit 6

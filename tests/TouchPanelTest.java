@@ -30,12 +30,19 @@ public final class TouchPanelTest {
                 press(p,ms,1,1,h/2);
                 press(p,ms,3,w-1,h/2);
             }
-            check(TouchPanel.find(block+report(12,0,0,w,h))==null);
+            String dual=block+report(12,0,0,w+80,h+80);
+            String status="Path: /dev/input/event10\nEnabled: true\nPath: /dev/input/event12\nEnabled: false";
+            check(TouchPanel.find(dual,()->status).path.equals("/dev/input/event10"));
+            check(TouchPanel.find(dual,()->"Path: /dev/input/event10\nEnabled: false\nPath: /dev/input/event12\nEnabled: true").path.equals("/dev/input/event12"));
+            check(TouchPanel.find(dual,()->status.replace("false","true"))==null);
+            check(TouchPanel.find(dual,()->status.replace("true","false"))==null);
+            check(TouchPanel.find(dual)==null);
+            check(TouchPanel.find(block,()->{throw new AssertionError();})!=null);
             check(TouchPanel.find(block.replace("ABS_MT_SLOT","ABS_X"))==null);
             check(TouchPanel.find(block.replace("ABS_MT_POSITION_X","ABS_MISC"))==null);
             check(TouchPanel.find(block.replace("event10","event10x"))==null);
         }
         check(TouchPanel.find(other)==null);
-        System.out.println("TouchPanel: six axis ranges, nonzero origins, three orientations, three delays and invalid devices passed");
+        System.out.println("TouchPanel: six axis ranges, nonzero origins, three orientations, three delays, dual panels and invalid devices passed");
     }
 }

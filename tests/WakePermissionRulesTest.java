@@ -12,6 +12,7 @@ public final class WakePermissionRulesTest {
                 || WakePermissionRules.xiaoOff("custom")!=null
                 || WakePermissionRules.xiaoOff(null)!=null
                 || !Boolean.FALSE.equals(WakePermissionRules.xiaoOff("launch_voice_assistant"))
+                || !Boolean.TRUE.equals(WakePermissionRules.xiaoOff("launch_google_search"))
                 || !Boolean.TRUE.equals(WakePermissionRules.xiaoOff("none"))) throw new AssertionError();
         System.out.println("Wake permission routing and unknown-state checks passed");
     }

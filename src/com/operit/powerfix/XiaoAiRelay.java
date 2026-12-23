@@ -28,6 +28,9 @@ final class XiaoAiRelay {
     private static final String STATUS = "com.operit.powerfix.RELAY_STATUS";
     private static final String TAG = "PowerFixRelay";
 
+    // Keep the exact owner and component check in sync with detector_ready in the APK asset.
+    static final String DETECTOR_CHECK = "dumpsys activity services com.miui.voicetrigger 2>/dev/null | grep -q -E 'ServiceRecord[{][^}]*[[:space:]]u0[[:space:]]+com[.]miui[.]voicetrigger/(com[.]miui[.]voicetrigger)?[.]VoiceTriggerService([[:space:]}]|$)'";
+
     static boolean supported() {
         return Build.VERSION.SDK_INT >= 30; // on-device wireless pairing
     }
@@ -59,7 +62,8 @@ final class XiaoAiRelay {
         try {
             for (String pkg : new String[]{"com.miui.voicetrigger", "com.miui.voiceassist"}) {
                 ApplicationInfo app = context.getPackageManager().getApplicationInfo(pkg, 0);
-                if (!app.enabled || (app.flags & ApplicationInfo.FLAG_SYSTEM) == 0) return false;
+                if (!app.enabled || (app.flags & (ApplicationInfo.FLAG_SYSTEM
+                        | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0) return false;
             }
             return true;
         } catch (android.content.pm.PackageManager.NameNotFoundException unavailable) {
@@ -95,8 +99,7 @@ final class XiaoAiRelay {
                 + "n=0; until ready; do check_child; if [ \"$n\" -ge 10 ]; then "
                 + "if active; then echo CIRCLE; else echo TIMEOUT; fi; exit 0; fi; "
                 + "n=$((n+1)); sleep 0.2; done; "
-                + (voice ? "if dumpsys activity services com.miui.voicetrigger | grep -q -F "
-                + "'u0 com.miui.voicetrigger/.VoiceTriggerService'; then echo RUNNING; else echo WAITING; fi" : "echo RUNNING");
+                + (voice ? "if " + DETECTOR_CHECK + "; then echo RUNNING; else echo WAITING; fi" : "echo RUNNING");
     }
 
     private static final String LOCK_WAKE="relay_lock_wake";

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.operit.powerfix"
-    android:versionCode="48"
-    android:versionName="3.6.4">
+    android:versionCode="49"
+    android:versionName="3.6.5">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -25,6 +25,7 @@
         <package android:name="com.google.android.apps.bard" />
         <package android:name="com.miui.voicetrigger" />
         <package android:name="com.miui.voiceassist" />
+        <package android:name="com.miui.securitycenter" />
         <intent>
             <action android:name="android.service.voice.VoiceInteractionService" />
         </intent>

@@ -34,8 +34,7 @@ final class DetectorBinding implements ServiceConnection, AutoCloseable {
         PowerFixSettings.WORKER.execute(() -> {
             if (!RelayRestore.enabled(app)) return;
             try (DetectorBinding binding = new DetectorBinding(app)) {
-                if (Settings.Global.getInt(app.getContentResolver(), "voice_trigger_enabled", 0) != 1
-                        || Settings.Secure.getInt(app.getContentResolver(), "global_voice_trigger_enabled", 0) != 1) {
+                if (!XiaomiDevice.voiceTriggerOn(app.getContentResolver())) {
                     WirelessAdbSetup.log("native_wake", "SWITCH_OFF");
                     return;
                 }

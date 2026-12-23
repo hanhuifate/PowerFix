@@ -9,7 +9,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
-import android.os.Build;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
@@ -67,13 +66,12 @@ final class PowerFixSettings {
         }
     }
 
+    static boolean isXiaomi() {
+        return XiaomiDevice.isXiaomi();
+    }
+
     static boolean isHyperOs() {
-        String manufacturer = Build.MANUFACTURER;
-        return ("Xiaomi".equalsIgnoreCase(manufacturer)
-                || "Redmi".equalsIgnoreCase(manufacturer)
-                || "POCO".equalsIgnoreCase(manufacturer))
-                && (Build.VERSION.INCREMENTAL.startsWith("OS")
-                || Build.VERSION.INCREMENTAL.startsWith("V816."));
+        return XiaomiDevice.isHyperOs();
     }
 
     private static boolean isGoogleComponent(String value) {
@@ -193,20 +191,28 @@ final class PowerFixSettings {
     }
 
     static final class Shortcut {
-        static boolean conflictsWithGoogle(boolean hyperOs, boolean google, String shortcut) {
-            return hyperOs && google && XIAOAI_ACTION.equals(shortcut);
+        enum State { CLEAR, CONFLICT, UNKNOWN }
+        static State inspect(boolean xiaomi, boolean google, java.util.function.Supplier<String> read) {
+            if (!xiaomi || !google) return State.CLEAR;
+            try {
+                String shortcut = read.get();
+                if (shortcut == null || shortcut.trim().isEmpty()) return State.UNKNOWN;
+                return XIAOAI_ACTION.equals(shortcut) ? State.CONFLICT : State.CLEAR;
+            } catch (SecurityException restricted) {
+                return State.UNKNOWN;
+            }
         }
     }
 
+    static Shortcut.State shortcutState(Context context) {
+        if (!isXiaomi()) return Shortcut.State.CLEAR;
+        return Shortcut.inspect(true, googleIsSelected(context),
+                () -> Settings.System.getString(context.getContentResolver(), XIAOAI_KEY));
+    }
+
     static boolean hasXiaoAiConflict(Context context) {
-        if (!isHyperOs()) return false;
-        try {
-            return Shortcut.conflictsWithGoogle(true, googleIsSelected(context),
-                    Settings.System.getString(context.getContentResolver(), XIAOAI_KEY));
-        } catch (SecurityException restricted) {
-            Log.w(TAG, "step=xiaoai_key result=READ_RESTRICTED");
-            return false;
-        }
+        // Only a positively identified XiaoAi action may be cleared by the app.
+        return shortcutState(context) == Shortcut.State.CONFLICT;
     }
 
     private static synchronized void clearXiaoAiConflict(Context context, String source) {

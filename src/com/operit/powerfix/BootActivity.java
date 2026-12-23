@@ -169,7 +169,7 @@ public final class BootActivity extends Activity {
         ui.section(panel, "唤醒方式");
         power = setting(panel, "长按电源键");
         assistant = setting(panel, "数字助理");
-        if(PowerFixSettings.isHyperOs()) {
+        if(PowerFixSettings.isXiaomi()) {
             shortcutHelp=ui.link(panel,"关闭「长按电源键唤醒小爱」",this::openPowerShortcut);
             ui.body(panel,"请关闭小爱的电源键唤醒，避免按键冲突。要用小爱转接，请保留「语音唤醒」。",0);
         }
@@ -182,12 +182,12 @@ public final class BootActivity extends Activity {
             }
             else if (setup.relayMode()) relay.select(XiaoAiRelay.voiceEnabled(this));
         }
-        if (PowerFixSettings.isHyperOs()) {
+        if (PowerFixSettings.isXiaomi()) {
             LinearLayout lock = ui.disclosure(panel,"息屏唤醒",false);
             ui.body(lock,"长按电源键有声音却没有浮窗？请为 Google 允许「锁屏显示」，再到 Gemini 设置里开启「在锁屏状态下使用 Gemini」。",0);
             ui.external(lock,"打开 Google 锁屏显示权限",this::openLockPermission);
             ui.external(lock,"打开 Gemini",() -> ContactPicker.openGemini(this));
-            if (relay!=null) {
+            if (relay!=null && PowerFixSettings.isHyperOs()) {
                 relay.addLockOption(lock);
                 if(state!=null) relay.selectLock(state.getBoolean("wake_lock_choice",relay.lockSelected()));
             }
@@ -196,7 +196,7 @@ public final class BootActivity extends Activity {
         actionHint = ui.feedback(panel);
         result = ui.feedback(panel);
         apply = ui.primary(panel, "应用设置", this::applySettings);
-        if(PowerFixSettings.isHyperOs()) buildWakeChecks();
+        if(PowerFixSettings.isXiaomi()) buildWakeChecks();
     }
 
     private void buildWakeChecks() {
@@ -285,7 +285,7 @@ public final class BootActivity extends Activity {
         });
         ui.body(repair, "开机时检查设置，之后约每 15 分钟复查。", 0);
         restriction = ui.feedback(repair);
-        if (PowerFixSettings.isHyperOs()) {
+        if (PowerFixSettings.isXiaomi()) {
             ui.external(repair, "允许后台自启动", this::openBackgroundAutostartSettings);
         }
         LinearLayout more = ui.panel(controls, 16);
@@ -521,7 +521,9 @@ public final class BootActivity extends Activity {
         boolean key = "5".equals(Settings.Global.getString(getContentResolver(), PowerFixSettings.POWER_BUTTON));
         if (managePairing != null) managePairing.setText(AdbIdentity.saved(this)
                 ? "管理无线配对 · 已保存" : "管理无线配对 · 未保存");
-        boolean conflict = PowerFixSettings.hasXiaoAiConflict(this);
+        PowerFixSettings.Shortcut.State shortcut = PowerFixSettings.shortcutState(this);
+        boolean conflict = shortcut == PowerFixSettings.Shortcut.State.CONFLICT;
+        boolean unknownShortcut = shortcut == PowerFixSettings.Shortcut.State.UNKNOWN;
         if(shortcutHelp!=null) {
             Boolean off=null;
             try { off=WakePermissionRules.xiaoOff(Settings.System.getString(getContentResolver(),PowerFixSettings.XIAOAI_KEY)); }
@@ -532,20 +534,21 @@ public final class BootActivity extends Activity {
             ui.secondaryStyle(shortcutHelp,ok);
             shortcutHelp.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,ok?0:R.drawable.ic_external,0);
         }
-        boolean ready = granted && linked && key && !conflict;
+        boolean ready = granted && linked && key && !conflict && !unknownShortcut;
         title.setText(!granted ? "设置数字助理" : ready ? "电源键已就绪" : "检查助理设置");
         description.setText(!granted ? (wireless ? "首次使用需连接 Wi-Fi，授权后自动应用。" : "请先用电脑授予写入权限。")
-                : ready ? "长按电源键即可唤起助理。" : "点「应用设置」修复电源键和助理服务。");
+                : ready ? "长按电源键即可唤起助理。" : unknownShortcut && linked && key ? "请手动确认长按电源键能打开助理。" : "点「应用设置」修复电源键和助理服务。");
         ui.show(access, granted ? "已授权" : "待授权", granted ? ui.success : ui.primary);
         ui.show(assistant, googleSelected ? "Google" : chooseGoogle ? "将改为 Google" : linked ? "跟随系统" : "待设置",
                 googleSelected || linked ? ui.ink : ui.primary);
-        ui.show(power, conflict ? "与小爱冲突" : key && linked ? "已启用" : "待设置",
-                conflict ? ui.danger : key && linked ? ui.success : ui.primary);
+        ui.show(power, conflict ? "与小爱冲突" : unknownShortcut ? "待核对快捷键" : key && linked ? "已启用" : "待设置",
+                conflict ? ui.danger : unknownShortcut ? ui.secondary : key && linked ? ui.success : ui.primary);
         boolean want = relay != null && relay.requested();
         boolean needAdb = needsWireless(granted, chooseGoogle, want, relay != null && relay.running());
         ui.show(actionHint, conflict ? "点「应用设置」会尝试关闭冲突快捷键。"
                 : chooseGoogle ? "应用后会尝试将默认助理改为 Google。"
                 : want && needAdb ? "启动后可关闭无线调试。重启后，无线调试可用时自动恢复。"
+                : unknownShortcut ? "未能读取长按快捷方式，请在系统设置中核对。"
                 : !want && relay != null && relay.running() ? "应用后停止转接，保留电源键唤醒。" : "", ui.secondary);
         apply.setEnabled(!applying && (wireless || granted));
         boolean restricted = Maintenance.isEnabled(this) && Build.VERSION.SDK_INT >= 28

@@ -29,16 +29,25 @@ public final class CircleSearch {
         return result.toString().trim();
     }
 
+    private static String panelStates() {
+        // Filter EventHub output locally. Never retain input history or other window data.
+        try {
+            return read("/system/bin/sh","-c","dumpsys input | sed -n '/Path: .*dev\\/input\\/event[0-9]/ {p;n;/Enabled:/p;}'");
+        } catch (Exception unavailable) {
+            return "";
+        }
+    }
+
     private static boolean allowed() throws Exception {
         if (!GOOGLE.equals(read("/system/bin/settings","--user","0","get","secure","voice_interaction_service"))) return false;
         String policy = read("/system/bin/dumpsys","window","policy");
-        if (policy.contains("inputRestricted=true") || policy.contains("showing=true")) return false;
+        if (policy.contains("inputRestricted=true")) return false;
         if (!policy.contains("mCurrentUserId=0\n")
                 && !"0".equals(read("/system/bin/am","get-current-user"))) return false;
         if (policy.contains("interactiveState=")) {
             return policy.contains("interactiveState=INTERACTIVE_STATE_AWAKE");
         }
-        return read("/system/bin/dumpsys","power").contains("mWakefulness=Awake\n");
+        return read("/system/bin/dumpsys","power").contains("mWakefulness=Awake");
     }
 
     private static final class Display {
@@ -95,8 +104,8 @@ public final class CircleSearch {
 
     public static void main(String[] args) throws Exception {
         if (android.os.Process.myUid()!=2000 || Build.VERSION.SDK_INT<30) return;
-        TouchPanel panel=TouchPanel.find(read("/system/bin/getevent","-lp"));
-        if (panel==null) { Log.w(TAG,"no unique compatible touchscreen"); return; }
+        TouchPanel panel=TouchPanel.find(read("/system/bin/getevent","-lp"), CircleSearch::panelStates);
+        if (panel==null) { Log.w(TAG,"no compatible touchscreen"); return; }
         try (FileInputStream in=new FileInputStream(panel.path)) {
             StructPollfd p=new StructPollfd();
             p.fd=in.getFD();
