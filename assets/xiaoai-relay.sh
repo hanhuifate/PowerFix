@@ -92,13 +92,13 @@ preflight() {
     ( [ "$(cmd settings --user 0 get secure voice_interaction_service)" = "$g" ] ) & service=$!
     ( [ "$(cmd settings --user 0 get secure assistant)" = "$g" ] ) & selected=$!
     dumpsys audio 2>/dev/null | grep -m 1 -F 'Actual mode = MODE_NORMAL' >/dev/null & audio=$!
-    valid=1
-    screen_route || valid=0
-    wait "$selected" || valid=0
-    wait "$service" || valid=0
-    wait "$audio" || valid=0
-    wait "$route" || valid=0
-    [ "$valid" = 1 ]
+    guard=0
+    screen_route || guard=21
+    wait "$selected" || guard=22
+    wait "$service" || guard=22
+    wait "$audio" || guard=23
+    wait "$route" || guard=24
+    return "$guard"
 }
 # /proc/uptime in centiseconds, independent of wall-clock changes.
 ticks() {
@@ -153,8 +153,8 @@ if [ "$voice" = true ]; then
 fi
 t=$(date +%s.%3N)
 logcat -b main -b system -b events -v tag -T "$t" --uid="$uids" \
-    -e '^onRecognition: recognitionEvent|^notifyPreWakeup bundle:|^startVoiceService bundle:|^addRootLayout:|^PF_(PING|STOP)$|^Waking up from .*WAKE_REASON_POWER_BUTTON|^Going to sleep due|^enter startAudioVisual with android.intent.action.KEYCODE_POWER_UP$|^showSessionForActiveService' \
-    -s PowerManagerService:I AudioService:D VoiceInteractionManager:D VT_LegacyWakeupSession:I VT_VoiceAssistStartUtils:I VA_FloatManager:I PowerFixRelay:I 9>&- |&
+    -e '^onRecognition: *recognitionEvent|^(notifyPreWakeup|startVoiceService)[:, ]+([bB]undle[:= {]|[bB]undle$)|^addRootLayout:|^PF_(PING|STOP)$|^Waking up from .*WAKE_REASON_POWER_BUTTON|^Going to sleep due|^enter startAudioVisual with android.intent.action.KEYCODE_POWER_UP$|^showSessionForActiveService' \
+    -s PowerManagerService:I AudioService:D VoiceInteractionManager:D VT_LegacyWakeupSession:D VT_VoiceAssistStartUtils:D VA_FloatManager:D PowerFixRelay:I 9>&- |&
 reader=$!
 circle_pid=
 cleanup() {
@@ -210,13 +210,13 @@ while IFS= read -pr line; do
             launch power
             source_mode=voice
             continue ;;
-        'I/VA_FloatManager: addRootLayout:'*)
+        [ID]/VA_FloatManager:\ addRootLayout:*)
             unset line
             ticks
             shown=$now
             if [ "$voice_result" = IDLE ] || [ "$voice_result" = PRE ]; then voice_result=WINDOW_ONLY; fi
             continue ;;
-        'I/VT_LegacyWakeupSession: onRecognition: recognitionEvent'*|'I/VT_VoiceAssistStartUtils: notifyPreWakeup bundle:'*)
+        [ID]'/VT_LegacyWakeupSession: onRecognition: recognitionEvent'*|[ID]'/VT_LegacyWakeupSession: onRecognition:recognitionEvent'*|[ID]'/VT_VoiceAssistStartUtils: notifyPreWakeup'[:\ ,]*[bB]undle*)
             [ "$voice" = true ] || continue
             unset line
             ticks
@@ -226,7 +226,18 @@ while IFS= read -pr line; do
                 checked=$now
             fi
             continue ;;
-        'I/VT_VoiceAssistStartUtils: startVoiceService bundle:'*) [ "$voice" = true ] || continue; power_at=-300 ;;
+        'I/VT_VoiceAssistStartUtils: startVoiceService bundle:'*)
+            [ "$voice" = true ] || continue
+            power_at=-300 ;;
+        [ID]'/VT_VoiceAssistStartUtils: startVoiceService'[:\ ,]*[bB]undle*)
+            # Alternate log formats require a recent recognition or pre-wake event.
+            [ "$voice" = true ] || continue
+            ticks
+            if [ $((now-checked)) -gt "$valid_for" ]; then
+                if [ $((now-last)) -ge 150 ]; then voice_result=UNCONFIRMED; fi
+                continue
+            fi
+            power_at=-300 ;;
         *) continue ;;
     esac
     unset line
@@ -237,7 +248,16 @@ while IFS= read -pr line; do
         preflight & checking=$!
     fi
     checked=-300
-    if ! wait "$checking"; then skip GUARD; continue; fi
+    guard=0
+    wait "$checking" || guard=$?
+    case "$guard" in
+        0) ;;
+        21) skip SCREEN_GUARD; continue ;;
+        22) skip ASSISTANT_GUARD; continue ;;
+        23) skip AUDIO_GUARD; continue ;;
+        24) skip POWER_GUARD; continue ;;
+        *) skip GUARD; continue ;;
+    esac
     # A late stop can strand the launcher's Xiaomi overlay flag and block
     # swipe-up. Let an already opening window close normally instead.
     ticks

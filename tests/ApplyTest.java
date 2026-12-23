@@ -39,7 +39,7 @@ public final class ApplyTest {
         check(WirelessAdbSetup.RelayFailure.reason("EXIT_12").contains("时长"));
         check(WirelessAdbSetup.RelayFailure.reason("EXIT_13").contains("550"));
         check(!WirelessAdbSetup.RelayFailure.reason("arbitrary output").contains("arbitrary"));
-        for (String event : new String[]{"IDLE", "PRE", "WINDOW_ONLY", "WINDOW_OPEN", "LATE",
+        for (String event : new String[]{"IDLE", "UNCONFIRMED", "SCREEN_GUARD", "ASSISTANT_GUARD", "AUDIO_GUARD", "POWER_GUARD", "PRE", "WINDOW_ONLY", "WINDOW_OPEN", "LATE",
                 "GUARD", "RECHECK", "WAKE_FAILED", "NOT_AWAKE", "STOP_FAILED", "INPUT_FAILED", "SENT"}) {
             check(!XiaoAiRelay.voiceStatus(event).isEmpty());
         }

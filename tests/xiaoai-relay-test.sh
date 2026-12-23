@@ -80,12 +80,25 @@ assert_replay() {
     count=$((count+1))
 }
 assert_replay "" "$pre" "ignored"
+alt_pre='D/VT_VoiceAssistStartUtils: notifyPreWakeup: Bundle{'
+alt_wake='D/VT_VoiceAssistStartUtils: startVoiceService: Bundle{'
+report_voice=1 assert_replay "UNCONFIRMED" "$alt_wake" "$ping"
+report_voice=1 assert_replay "UNCONFIRMED" "$pre" TEST_HOLD "$alt_wake" "$ping"
+report_voice=1 assert_replay "stop power_hold SENT" "$alt_pre" "$alt_wake" "$wake" "$ping"
+assert_replay "stop power_hold" "$candidate" 'I/VT_VoiceAssistStartUtils: startVoiceService bundle='
+assert_replay "stop power_hold" "$pre" 'D/VT_VoiceAssistStartUtils: startVoiceService bundle:'
+assert_replay "" "$alt_pre" 'D/VA_FloatManager: addRootLayout: GlobalWindow' "$alt_wake"
+assert_replay "" "$alt_pre" "D/Other: startVoiceService bundle:"
+report_voice=1 locked=true assert_replay "SCREEN_GUARD" "$alt_pre" "$alt_wake" "$ping"
+report_voice=1 assistant=other assert_replay "ASSISTANT_GUARD" "$alt_pre" "$alt_wake" "$ping"
+report_voice=1 shortcut=custom assert_replay "POWER_GUARD" "$alt_pre" "$alt_wake" "$ping"
+report_voice=1 mode=MODE_IN_CALL assert_replay "AUDIO_GUARD" "$alt_pre" "$alt_wake" "$ping"
 report_voice=1 assert_replay "IDLE" "$ping"
 report_voice=1 assert_replay "PRE" "$pre" "$ping"
 report_voice=1 assert_replay "WINDOW_ONLY" "$pre" "$added" "$ping"
 report_voice=1 assert_replay "stop power_hold SENT" "$pre" "$wake" "$ping"
 report_voice=1 assert_replay "WINDOW_OPEN" "$added" "$wake" "$ping"
-report_voice=1 mode=MODE_IN_CALL assert_replay "GUARD" "$wake" "$ping"
+report_voice=1 mode=MODE_IN_CALL assert_replay "AUDIO_GUARD" "$wake" "$ping"
 report_voice=1 input_result=1 assert_replay "stop power_hold INPUT_FAILED" "$wake" "$ping"
 assert_replay "" "I/Other: startVoiceService bundle:" "D/VT_VoiceAssistStartUtils: startVoiceService bundle:"
 assert_replay "stop power_hold" "$wake"

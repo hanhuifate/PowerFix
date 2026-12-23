@@ -152,6 +152,11 @@ final class XiaoAiRelay {
         if (result == null) return "";
         switch (result) {
             case "IDLE": return "本次启动后尚未收到可识别的小爱唤醒事件。";
+            case "UNCONFIRMED": return "收到小爱启动信号，但未能确认来自语音唤醒，本次未转接。";
+            case "SCREEN_GUARD": return "未确认屏幕或解锁状态。请在主用户下解锁后重试。";
+            case "ASSISTANT_GUARD": return "Google 助理或语音服务发生变化，请重新应用设置。";
+            case "AUDIO_GUARD": return "未确认音频处于正常模式。请结束通话或语音会话后重试。";
+            case "POWER_GUARD": return "电源键动作或长按时长检查未通过，请核对快捷方式后重新应用。";
             case "PRE": return "收到语音检测信号，尚未收到小爱的启动事件。";
             case "WINDOW_ONLY": return "检测到小爱浮窗，未识别到对应的启动事件。";
             case "WINDOW_OPEN": return "小爱浮窗已打开。为保护上滑手势，本次未转接。";
@@ -183,11 +188,14 @@ final class XiaoAiRelay {
                     : voiceEnabled(activity) ? "小爱转接运行中。" : lockEnabled(activity) ? "息屏长按补救已启动。" : "";
             if (circleRunning) message += "即圈即搜运行中 · " + savedHold(activity) + " 毫秒。";
             if (active && !waiting && !circleFailed) message += "可关闭无线调试。";
+            boolean skipped = false;
             if (active && voiceEnabled(activity)) {
-                String detail = voiceStatus(intent.getStringExtra("voice_result"));
+                String event = intent.getStringExtra("voice_result");
+                String detail = voiceStatus(event);
+                skipped = !detail.isEmpty() && !"SENT".equals(event) && !"IDLE".equals(event);
                 if (!detail.isEmpty()) message += "\n" + detail;
             }
-            ui.show(status, message, waiting || circleFailed ? ui.danger : active ? ui.success : ui.secondary);
+            ui.show(status, message, waiting || circleFailed || skipped ? ui.danger : active ? ui.success : ui.secondary);
             refresh.run();
         }
     };
