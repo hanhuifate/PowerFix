@@ -1,4 +1,4 @@
-package com.operit.powerfix;
+package com.operit.phonemcp;
 import java.net.URI;
 import java.util.*;
 
@@ -16,7 +16,7 @@ final class BridgeRules {
     }
     static boolean allowed(String pkg) {
         return pkg != null && pkg.matches("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+")
-                && !pkg.toLowerCase(Locale.ROOT).matches(".*(powerfix|permissioncontroller|settings|systemui|securitycenter|packageinstaller|credential|keyguard|password|bank|wallet|pay|authenticator|inputmethod|quicksearchbox|apps\\.bard|launcher|keychain|keystore|packageinstaller|biometric|autofill|incallui|contacts|dialer|android\\.phone|android\\.mms|authmanager|lockscreen|com\\.miui\\.home).*");
+                && !pkg.toLowerCase(Locale.ROOT).matches(".*(powerfix|phonemcp|permissioncontroller|settings|systemui|securitycenter|packageinstaller|credential|keyguard|password|bank|wallet|pay|authenticator|inputmethod|quicksearchbox|apps\\.bard|launcher|keychain|keystore|packageinstaller|biometric|autofill|incallui|contacts|dialer|android\\.phone|android\\.mms|authmanager|lockscreen|com\\.miui\\.home).*");
     }
     // Exclude common private and administrative apps from bulk approval.
     static boolean bulk(String pkg,String label) {

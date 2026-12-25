@@ -23,16 +23,17 @@ final class SetupGuide {
     }
 
     static void mcp(PowerFixUi ui, LinearLayout parent) {
-        ui.step(parent,1,"开启手机控制","展开「扩展功能」最下方的「手机 MCP」，打开「PowerFix 手机控制」，在系统无障碍的已下载应用中允许同名服务。基础控制无需无线调试。");
+        ui.step(parent,1,"安装并打开插件","展开「扩展功能」最下方的「手机 MCP 插件」。未安装时先安装独立应用「手机 MCP」，再点「打开手机 MCP」。");
+        ui.step(parent,2,"开启手机控制","在插件中打开「手机 MCP 控制」，到系统无障碍允许同名服务。基础控制无需无线调试。");
         if(PowerFixSettings.isXiaomi())
-            ui.body(parent,"首页展开「唤醒权限检查」，点「PowerFix · 后台弹出界面」并允许，否则可能无法切换应用。要重启恢复，再到「助手唤醒 → 后台维护」允许后台自启动。",6);
-        ui.step(parent,2,"选择连接方式","首次试用选「临时隧道」，每次启动会换地址。长期使用选「固定域名」，先把独立的 powerfix-tunnel.json 放入 Android/data/com.operit.powerfix/files，再点「导入独立隧道」。自建中转需填手机专用地址。");
-        ui.step(parent,3,"核对范围并启动","在「应用范围与高级选项」去掉敏感应用。「屏幕操作」选只读、逐次确认或自动放行。后两项包含搜索、点击、加购和进入结算页，下单和付款由你完成。点「启动手机 MCP」确认，等上线后复制 Gemini 连接地址。自建中转请用服务端的对话地址。");
-        ui.step(parent,4,"Gemini 网页版授权","进入「设置 → 关联应用 → 添加自定义应用」，粘贴完整地址并连接。");
+            ui.body(parent,"给「手机 MCP」允许后台弹出界面，否则可能无法切换应用。要重启恢复，再到插件里允许后台自启动。",6);
+        ui.step(parent,3,"选择连接方式","首次试用选「临时隧道」，每次启动会换地址。长期使用选「固定域名」，先把 phone-mcp-tunnel.json 放入 Android/data/com.operit.phonemcp/files，再点「导入独立隧道」。自建中转需填手机专用地址。");
+        ui.step(parent,4,"核对范围并启动","去掉敏感应用。「屏幕操作」选只读、逐次确认或自动放行。点「启动手机 MCP」确认，等上线后复制 Gemini 连接地址。");
+        ui.step(parent,5,"Gemini 网页版授权","进入「设置 → 关联应用 → 添加自定义应用」，粘贴完整地址并连接。");
         ui.text(parent,"用鼠标左键点击「可执行操作」，改为「允许」。",16,ui.primary,6);
-        ui.body(parent,"这项权限由 Gemini 管理，与手机上的自动放行分开。若没有此选项，按网页实际提示确认。完整地址含密钥，只填连接器，别发到聊天里。",5);
-        ui.step(parent,5,"发一条测试指令","手机解锁，在新对话 @PowerFix Phone Bridge，发送「打开计算器，点一次数字 7，再读屏确认」。操作模式下，Android 14 及以上在控件不可用时默认回退本机 OCR。截图留在手机，识别文字和位置会交给助手。");
-        ui.body(parent,"固定域名可选「重启解锁后恢复」。出现 404 时检查是否更改了应用范围或读写权限，重新复制完整地址添加。点「立即断开」会取消自动恢复。",8);
+        ui.body(parent,"这项权限由 Gemini 管理，与手机上的自动放行分开。完整地址含密钥，只填连接器，别发到聊天里。",5);
+        ui.step(parent,6,"发一条测试指令","手机解锁，在新对话 @PowerFix Phone Bridge，发送「先调用 phone_ready，再打开计算器，点一次数字 7，再读屏确认。不要说做不到。」也可在插件里复制试用提示词。");
+        ui.body(parent,"固定域名可选「重启解锁后恢复」。出现 404 时重新复制完整地址添加。点「立即断开」会取消自动恢复。",8);
     }
 
     static Dialog show(Activity activity, PowerFixUi ui) {
@@ -76,7 +77,7 @@ final class SetupGuide {
         LinearLayout permissions = ui.disclosure(content, "需要哪些权限？", false);
         ui.body(permissions, "写入权限用于设置电源键和助理。通知用于回复配对码。", 0);
         if (PowerFixSettings.isXiaomi()) ui.body(permissions, "首页「唤醒权限检查」可核对 Google 锁屏显示、Google 与 PowerFix 的后台弹出界面、后台自启动和 Google 省电策略。打勾的项目无需重复授权。", 8);
-        ui.body(permissions, "「PowerFix 助手修复」用于即时修复和轻振。「PowerFix 手机控制」用于 MCP 读屏和操作。按需分别开启。", 8);
+        ui.body(permissions, "「PowerFix 助手修复」用于即时修复和轻振。读屏和操作请安装「手机 MCP」插件，并开启「手机 MCP 控制」。按需分别打开。", 8);
         ui.body(permissions, "「扩展功能」可单独管理 Google 权限。只有选择导入联系人时，PowerFix 才会请求读取通讯录。", 8);
         ui.body(permissions,"「扩展功能 → 检查更新」仅在点按后访问 GitHub。安装新版时按系统提示允许此来源并确认安装。",8);
         LinearLayout device = ui.disclosure(content,"如何让 Gemini 控制手机基础功能？",false);

@@ -1,4 +1,4 @@
-package com.operit.powerfix;
+package com.operit.phonemcp;
 
 import android.graphics.Rect;
 import android.os.Build;

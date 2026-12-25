@@ -1,9 +1,10 @@
-package com.operit.powerfix;
+package com.operit.phonemcp;
 public class BridgeRulesTest {
     public static void main(String[] args) {
         String url="https://relay.example/device/1234567890123456789012345678901234567890123";
         if (!BridgeRules.allowed("com.miui.calculator") || BridgeRules.allowed("com.android.settings")
-                || BridgeRules.allowed("com.operit.powerfix") || BridgeRules.allowed("com.android.permissioncontroller")
+                || BridgeRules.allowed("com.operit.powerfix") || BridgeRules.allowed("com.operit.phonemcp")
+                || BridgeRules.allowed("com.android.permissioncontroller")
                 || BridgeRules.safe("确认付款") || BridgeRules.safe("Delete") || !BridgeRules.safe("计算")
                 || !BridgeRules.validEndpoint(url) || BridgeRules.validEndpoint(url.replace("https","http"))
                 || BridgeRules.validEndpoint(url.replace("relay","x@relay")) || BridgeRules.validEndpoint(url+"?token")

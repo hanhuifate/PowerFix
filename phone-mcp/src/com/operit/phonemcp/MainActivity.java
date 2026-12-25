@@ -1,0 +1,311 @@
+package com.operit.phonemcp;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.pm.ResolveInfo;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PersistableBundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.View;
+import android.widget.*;
+import java.util.*;
+
+public final class MainActivity extends Activity {
+    private PluginUi ui;
+    private Switch service;
+    private Button route, operations, lifetime, app, connect, copy, credentials, bulk, prompt;
+    private TextView notice, status;
+    private LinearLayout body;
+    private EditText endpoint;
+    private static final String[] ROUTES = {"临时隧道", "固定域名", "自建中转"};
+    private static final String[] ACCESS = {"只读", "逐次确认", "自动放行"};
+    private static final String[] DURATION = {"10 分钟", "保持至断开", "重启解锁后恢复"};
+    private int channel, access, duration;
+    private String target;
+    private boolean syncing;
+    private AlertDialog dialog;
+    private boolean direct() { return channel!=2; }
+    private boolean fixed() { return channel==1; }
+    private boolean controls() { return access!=0; }
+    private boolean automatic() { return access==2; }
+    private boolean keep() { return duration!=0; }
+    private boolean restore() { return duration==2; }
+
+    private android.content.SharedPreferences profile() {
+        return getSharedPreferences("bridge_panel_profile", MODE_PRIVATE);
+    }
+    private void loadProfile() {
+        syncing=true;
+        android.content.SharedPreferences p=profile();
+        android.content.SharedPreferences old=getSharedPreferences("bridge_start_v1", MODE_PRIVATE);
+        String prior=p.getString("apps",null);
+        if(prior==null && old.getBoolean("restore",false)) prior=old.getString("scope",null);
+        if(prior==null) target=ordinary();
+        else if(prior.isEmpty()) target=null;
+        else {
+            try { BridgeRules.scope(prior); target=prior; }
+            catch(IllegalArgumentException bad) { target=null; }
+        }
+        boolean configured=NamedTunnel.configured(this);
+        channel=!p.getBoolean("direct",true) ? 2 : p.getBoolean("named",configured) ? 1 : 0;
+        access=!p.getBoolean("clicks",old.getBoolean("clicks",true)) ? 0
+                : p.getBoolean("auto",old.getBoolean("auto",false)) ? 2 : 1;
+        duration=fixed() && p.getBoolean("restore",old.getBoolean("restore",false)) ? 2
+                : p.getBoolean("keep",configured) ? 1 : 0;
+        syncing=false;
+    }
+    private void remember() {
+        profile().edit().putString("apps",target==null?"":target).putBoolean("direct",direct())
+                .putBoolean("named",fixed()).putBoolean("clicks",controls())
+                .putBoolean("keep",keep()).putBoolean("auto",automatic()).putBoolean("restore",restore()).apply();
+    }
+    private void edit() {
+        if (syncing) return;
+        refresh();
+        remember();
+    }
+    private void pick(String title, String[] choices, int value, java.util.function.IntConsumer save) {
+        dialog = new AlertDialog.Builder(this).setTitle(title)
+                .setSingleChoiceItems(choices, value, (d,index) -> {
+                    d.dismiss();
+                    save.accept(index);
+                    edit();
+                }).setNegativeButton("取消",null).show();
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        ui = new PluginUi(this);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout page = ui.column(null, 0);
+        page.setPadding(ui.dp(16), ui.dp(18), ui.dp(16), ui.dp(24));
+        scroll.addView(page);
+        setContentView(scroll);
+        ui.title(page, "手机 MCP", 24, 0);
+        ui.body(page, "独立插件。让 Gemini 或其他 MCP 客户端读取并操作你授权的应用。PowerFix 可从此处接入，也可单独使用。", 6);
+        status = ui.feedback(page);
+        service = ui.toggle(page, "手机 MCP 控制", false);
+        ui.body(page, "在系统无障碍中开启同名服务。锁屏时暂停。普通操作无需无线调试。", 0);
+        service.setOnCheckedChangeListener((v, enabled) -> {
+            if (syncing) return;
+            refresh();
+            if (!enabled && PhoneBridgeService.instance != null) {
+                PhoneBridgeService.instance.disconnect("已断开，已取消自动恢复");
+                PhoneBridgeService.instance.disableSelf();
+                service.setEnabled(false);
+                return;
+            }
+            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+            catch (RuntimeException e) { Toast.makeText(this, "请在无障碍设置中手动开启。", Toast.LENGTH_LONG).show(); }
+        });
+        body = ui.column(page, 8);
+        copy = ui.primary(body, "复制 Gemini 连接地址", this::copyAddress);
+        prompt = ui.link(body, "复制试用提示词", this::copyPrompt);
+        route = ui.link(body,"",() -> pick("连接方式",ROUTES,channel,i -> channel=i));
+        operations = ui.link(body,"",() -> pick("屏幕操作",ACCESS,access,i -> access=i));
+        lifetime = ui.link(body,"",() -> pick("连接时长",fixed()?DURATION:Arrays.copyOf(DURATION,2),
+                duration,i -> duration=i));
+        NamedTunnel.incoming(this);
+        endpoint = new EditText(this);
+        endpoint.setHint("粘贴手机连接地址");
+        endpoint.setTextSize(15);
+        endpoint.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        endpoint.setSingleLine(true);
+        endpoint.setSaveEnabled(false);
+        if (Build.VERSION.SDK_INT >= 26) endpoint.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        body.addView(endpoint, ui.params(8));
+        notice = ui.body(body, "", 6);
+        connect = ui.primary(body, "启动手机 MCP", this::connect);
+        LinearLayout options = ui.disclosure(body,"应用范围与高级选项",false);
+        bulk = ui.link(options, "恢复默认应用范围", this::selectOrdinary);
+        app = ui.link(options, "选择允许控制的应用", this::choose);
+        credentials = ui.link(options,"导入独立隧道",this::configure);
+        ui.body(page, "试用时在新对话选择 PowerFix Phone Bridge，发送：先调用 phone_ready，再打开计算器点一次 7 并读屏。不要说做不到。", 12);
+        loadProfile();
+        body.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View v) { PhoneBridgeService.changed = change; }
+            public void onViewDetachedFromWindow(View v) {
+                if (PhoneBridgeService.changed == change) PhoneBridgeService.changed = null;
+            }
+        });
+        refresh();
+    }
+
+    private final Runnable change = this::refresh;
+
+    @Override protected void onResume() {
+        super.onResume();
+        refresh();
+    }
+
+    void refresh() {
+        if (ui==null) return;
+        syncing = true;
+        PhoneBridgeService s = PhoneBridgeService.instance;
+        service.setEnabled(true);
+        service.setChecked(s != null);
+        body.setVisibility(s == null ? View.GONE : View.VISIBLE);
+        boolean active = s != null && s.session != null;
+        if (active) {
+            target = s.session.scope;
+            duration=s.restoring()?2:s.session.keep?1:0;
+            channel=s.session.named?1:s.session.direct?0:2;
+            access=!s.session.clicks?0:s.session.auto?2:1;
+        }
+        app.setText(target == null ? "选择应用 · 可多选" : "允许控制 " + BridgeRules.scope(target).size() + " 个应用 · 查看范围");
+        bulk.setVisibility(!active && target==null ? View.VISIBLE : View.GONE);
+        boolean local = direct();
+        boolean named = fixed();
+        if(!named && restore()) duration=1;
+        route.setText("连接方式　" + ROUTES[channel] + (active ? "" : "  ▾"));
+        operations.setText("屏幕操作　" + ACCESS[access] + (active ? "" : "  ▾"));
+        lifetime.setText("连接时长　" + DURATION[duration] + (active ? "" : "  ▾"));
+        for(Button choice:new Button[]{route,operations,lifetime}) choice.setEnabled(!active);
+        credentials.setVisibility(named && !active ? View.VISIBLE : View.GONE);
+        credentials.setText(NamedTunnel.configured(this) ? "移除固定地址和隧道凭据" : "导入独立隧道");
+        endpoint.setVisibility(active || local ? View.GONE : View.VISIBLE);
+        notice.setText((named ? "更改应用范围或读写权限后需更新地址。" : local ? "临时地址每次启动都会变。" : "请使用可信的 HTTPS 中转。")
+                + (keep() ? "锁屏暂停。" : "息屏断开。")
+                + (controls() && Build.VERSION.SDK_INT>=34 ? "控件不可用时默认用本机 OCR。" : "")
+                + (controls() ? "含加购与进入结算页，下单和付款由你完成。" : "")
+                + (active ? "断开后可修改配置。" : ""));
+        copy.setVisibility(active && s.session.publicUrl != null ? View.VISIBLE : View.GONE);
+        prompt.setVisibility(active ? View.VISIBLE : View.GONE);
+        connect.setText(active ? "立即断开" : named && !NamedTunnel.configured(this) ? "导入独立隧道" : local ? "启动手机 MCP" : "连接自建中转");
+        ui.show(status, s == null ? "请先开启无障碍服务" : s.status, active ? ui.success : ui.secondary);
+        syncing = false;
+    }
+
+    private void configure() {
+        if (NamedTunnel.configured(this)) {
+            dialog = new AlertDialog.Builder(this).setTitle("移除手机中的隧道凭据？")
+                    .setMessage("之前的连接地址将失效。下次需重新导入，不会删除 Cloudflare 站点。")
+                    .setNegativeButton("取消",null).setPositiveButton("移除",(d,i) -> {
+                        NamedTunnel.forget(this);
+                        refresh();
+                    }).show();
+            return;
+        }
+        java.io.File f = NamedTunnel.incoming(this);
+        if (f == null || !f.isFile()) {
+            ui.show(status,"请先把 phone-mcp-tunnel.json 放入本应用专属文件夹，详见说明。",ui.danger);
+            return;
+        }
+        try {
+            NamedTunnel.provision(this);
+            refresh();
+            ui.show(status,"已加密保存独立隧道。请选应用并启动。",ui.success);
+        } catch (Exception invalid) { ui.show(status,"导入失败，请重新传入独立隧道文件。",ui.danger); }
+    }
+
+    private void copyAddress() {
+        PhoneBridgeService s = PhoneBridgeService.instance;
+        if (s == null || s.session == null || !s.session.live() || s.session.publicUrl == null) return;
+        ClipData data = ClipData.newPlainText("Phone MCP",s.session.publicUrl);
+        PersistableBundle flags = new PersistableBundle();
+        flags.putBoolean("android.content.extra.IS_SENSITIVE",true);
+        data.getDescription().setExtras(flags);
+        try {
+            getSystemService(ClipboardManager.class).setPrimaryClip(data);
+            Toast.makeText(this,"地址含访问密钥，请仅粘贴到连接器设置。",Toast.LENGTH_LONG).show();
+        } catch (SecurityException e) { Toast.makeText(this,"剪贴板不可用。",Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void copyPrompt() {
+        String text = "你已连接手机 MCP。不要说你做不到或无法操作手机。先调用 phone_ready，再打开计算器，点一次数字 7，然后读屏确认结果。如果控件缺失就调用 phone_ocr。";
+        try {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Phone MCP prompt", text));
+            Toast.makeText(this,"已复制试用提示词，可粘贴到 Gemini 对话。",Toast.LENGTH_LONG).show();
+        } catch (SecurityException e) { Toast.makeText(this,"剪贴板不可用。",Toast.LENGTH_SHORT).show(); }
+    }
+
+    private TreeMap<String,String> available() {
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        TreeMap<String,String> apps = new TreeMap<>();
+        for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+            String p = r.activityInfo.packageName;
+            String label = r.loadLabel(getPackageManager()).toString();
+            if (BridgeRules.bulk(p, label)) apps.put(label + "\n" + p, p);
+        }
+        return apps;
+    }
+    private String ordinary() {
+        Set<String> selected = new TreeSet<>();
+        selected.addAll(available().values());
+        return selected.isEmpty() ? null : android.text.TextUtils.join(",",selected);
+    }
+    private void selectOrdinary() {
+        target=ordinary();
+        edit();
+    }
+    private void choose() {
+        PhoneBridgeService current = PhoneBridgeService.instance;
+        if (current!=null && current.session!=null) {
+            dialog = new AlertDialog.Builder(this).setTitle("本次允许的应用")
+                    .setMessage(current.session.scope.replace(",","\n"))
+                    .setPositiveButton("关闭",null).show();
+            return;
+        }
+        TreeMap<String,String> apps=available();
+        String[] labels = apps.keySet().toArray(new String[0]);
+        Set<String> selected = new TreeSet<>();
+        if (target != null) selected.addAll(BridgeRules.scope(target));
+        selected.retainAll(apps.values());
+        boolean[] checked = new boolean[labels.length];
+        for(int n=0;n<labels.length;n++) checked[n]=selected.contains(apps.get(labels[n]));
+        dialog = new AlertDialog.Builder(this).setTitle("允许控制的应用 · 可多选")
+                .setMultiChoiceItems(labels, checked, (d,n,on) -> {
+                    String p=apps.get(labels[n]);
+                    if(on) selected.add(p); else selected.remove(p);
+                })
+                .setNeutralButton("全选普通应用",null)
+                .setPositiveButton("确定",(d,which)->{
+                    target = selected.isEmpty() ? null : android.text.TextUtils.join(",",selected);
+                    edit();
+                }).setNegativeButton("取消", null).show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            int found=0;
+            for(int n=0;n<labels.length;n++) {
+                boolean on=BridgeRules.bulk(apps.get(labels[n]),labels[n]);
+                dialog.getListView().setItemChecked(n,on);
+                if(on) { selected.add(apps.get(labels[n])); found++; } else selected.remove(apps.get(labels[n]));
+            }
+            Toast.makeText(this,"已勾选 "+found+" 个普通应用，可继续调整",Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void connect() {
+        PhoneBridgeService s = PhoneBridgeService.instance;
+        if (s == null) { refresh(); return; }
+        if (s.session != null) { s.disconnect("已断开，已取消自动恢复"); loadProfile(); refresh(); return; }
+        boolean local = direct();
+        boolean named = local && fixed();
+        if (named && !NamedTunnel.configured(this)) { configure(); return; }
+        if (target == null) { choose(); return; }
+        String url = local ? "" : endpoint.getText().toString().trim();
+        if (!local && !BridgeRules.validEndpoint(url)) {
+            ui.show(status, "请输入中转生成的 HTTPS 手机连接地址，勿填 Gemini 地址。", ui.danger);
+            return;
+        }
+        dialog = new AlertDialog.Builder(this).setTitle(automatic() ? "允许自动操作所选应用？" : controls() ? "逐次确认操作所选应用？" : "允许读取所选应用？")
+                .setMessage("共 "+BridgeRules.scope(target).size()+" 个应用。"+ (local ? (named ? "通过独立 Cloudflare 隧道连接。" : "通过 Cloudflare 临时隧道连接。")
+                        : "中转主机 " + java.net.URI.create(url).getHost())
+                        + "\n持有完整地址的人可读取所选应用的可见文字。"
+                        + (controls() && Build.VERSION.SDK_INT>=34 ? "\n允许按需截取目标应用窗口并在本机 OCR 识别，连接方可得到识别文字和位置。" : "")
+                        + (automatic() ? "还可直接打开、搜索、点击、返回与滚动，无需你逐次确认。" : "")
+                        + (controls() ? "\n屏幕操作包括加购与进入结算页，会更改购物车。下单和付款由你完成。" : "")
+                        + (restore() ? "\n重启解锁后自动恢复上述权限。立即断开可取消。" : keep() ? "\n连接不限时，解锁后恢复。使用完请立即断开。" : "") + "\n\n" + target.replace(",","\n"))
+                .setNegativeButton("取消", null).setPositiveButton(keep() ? "保持连接" : "连接 10 分钟", (d,i) -> {
+                    if(s!=PhoneBridgeService.instance || s.session!=null) return;
+                    remember();
+                    endpoint.setText("");
+                    s.begin(url, target, controls(), false, automatic(), keep(), named, restore());
+                }).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+}

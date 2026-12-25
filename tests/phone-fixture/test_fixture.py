@@ -21,8 +21,8 @@ with tempfile.TemporaryDirectory() as d:
         manifest=manifest.replace('<instrumentation','<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/><instrumentation').replace('powerfix.Smoke','powerfix.CheckTunnel')
     (w/'AndroidManifest.xml').write_text(manifest,'utf8')
     run(tools/'aapt2.exe','link','-I',android,'--manifest',w/'AndroidManifest.xml','--custom-package','com.operit.powerfix','--java',w,'-o',w/'app.apk',w/'r.zip')
-    files=[root/'src/com/operit/powerfix'/(x+'.java') for x in ('UpdateRules','UpdateProvider','GithubUpdate','WindowOcr','NamedTunnel','JdControls','BridgeScreen','BridgeRules','ContactPicker','ContactPrompt','PowerFixUi')]
-    files.append(root/'src/com/operit/powerfix/PhoneMcp.java')
+    files=[root/'src/com/operit/powerfix'/(x+'.java') for x in ('UpdateRules','UpdateProvider','GithubUpdate','ContactPicker','ContactPrompt','PowerFixUi')]
+    files += [root/'phone-mcp/src/com/operit/phonemcp'/(x+'.java') for x in ('WindowOcr','NamedTunnel','JdControls','BridgeScreen','BridgeRules','PhoneMcp','McpContract')]
     with zipfile.ZipFile(root/'third_party/tesseract4android-4.9.0.aar') as aar:
         tess=w/'tess.jar'
         tess.write_bytes(aar.read('classes.jar'))
@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as d:
     run('java.exe','-cp',tools/'lib/d8.jar','com.android.tools.r8.D8','--min-api','24','--lib',android,'--output',w,tess,*w.rglob('*.class'))
     with zipfile.ZipFile(w/'app.apk','a') as z:
         z.write(w/'classes.dex','classes.dex')
-        z.write(root/'assets/phone-tools.json','assets/phone-tools.json')
+        z.write(root/'phone-mcp/assets/phone-tools.json','assets/phone-tools.json')
     if tunnel:
         with zipfile.ZipFile(w/'app.apk','a') as z:
             name,content=tunnel_libraries(root/'third_party')[1]

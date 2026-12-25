@@ -1,4 +1,4 @@
-package com.operit.powerfix;
+package com.operit.phonemcp;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
@@ -8,6 +8,7 @@ import android.content.*;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.*;
+import android.util.DisplayMetrics;
 import android.view.WindowManager;
 import android.view.accessibility.*;
 import org.json.*;
@@ -22,6 +23,8 @@ public final class PhoneBridgeService extends AccessibilityService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private AlertDialog question;
     private boolean registered;
+    private final Object uiLock = new Object();
+    private volatile long uiPulse;
     private SharedPreferences settings() {
         return getSharedPreferences("bridge_start_v1", MODE_PRIVATE);
     }
@@ -49,10 +52,9 @@ public final class PhoneBridgeService extends AccessibilityService {
                     false,p.getBoolean("auto",false),true,true,p.getBoolean("shop",false));
             resumed.ocrEnabled=p.getBoolean("ocr",false);
             start(resumed);
-            android.util.Log.i("PowerFixMCP","restore=started");
+            android.util.Log.i("PhoneMCP","restore=started");
         } catch (RuntimeException invalid) { disconnect("恢复失败，请检查隧道和应用范围后重新连接"); }
     }
-    // Manual disconnect must disarm restoration. Lifecycle unbind alone must not.
     void disconnect(String message) {
         settings().edit().putBoolean("restore",false).commit();
         end(message);
@@ -73,16 +75,25 @@ public final class PhoneBridgeService extends AccessibilityService {
         instance = this;
         if (session==null) { update("未连接"); restoreConnection(); }
     }
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        int type = event.getEventType();
+        if (type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                || type==AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            synchronized (uiLock) { uiPulse++; uiLock.notifyAll(); }
+        }
+    }
     @Override public void onInterrupt() { disconnect("已中断"); }
     @Override public boolean onUnbind(Intent intent) {
         if (instance == this) instance = null;
         end("已关闭");
+        WindowOcr.release();
         return super.onUnbind(intent);
     }
     @Override public void onDestroy() {
         if (instance == this) instance = null;
         end("已关闭");
+        WindowOcr.release();
         super.onDestroy();
     }
     boolean unlocked() {
@@ -92,7 +103,7 @@ public final class PhoneBridgeService extends AccessibilityService {
     }
     void begin(String url, String target, boolean clicks, boolean adb, boolean auto, boolean keep, boolean named, boolean restore) {
         if (session != null || !unlocked()) return;
-        BridgeSession s = new BridgeSession(this,url,target,clicks,adb,auto,keep,named,clicks);
+        BridgeSession s = new BridgeSession(this,url,target,clicks,false,auto,keep,named,clicks);
         s.ocrEnabled = clicks && Build.VERSION.SDK_INT>=34;
         SharedPreferences.Editor edit = settings().edit().clear();
         if (BridgeRules.restore(s.named,s.keep,restore)) {
@@ -122,6 +133,21 @@ public final class PhoneBridgeService extends AccessibilityService {
         update(message);
     }
 
+    private void waitForUi(long timeoutMs) {
+        long start = SystemClock.elapsedRealtime();
+        long seen;
+        synchronized (uiLock) { seen = uiPulse; }
+        SystemClock.sleep(50);
+        synchronized (uiLock) {
+            while (uiPulse==seen && SystemClock.elapsedRealtime()-start < timeoutMs) {
+                long left = timeoutMs - (SystemClock.elapsedRealtime()-start);
+                if (left<=0) break;
+                try { uiLock.wait(left); }
+                catch (InterruptedException done) { Thread.currentThread().interrupt(); return; }
+            }
+        }
+    }
+
     private BridgeScreen snapshot(BridgeSession s) throws Exception {
         if (!s.live() || !s.apps.contains(s.target == null ? "" : s.target)) throw new SecurityException();
         AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -144,7 +170,7 @@ public final class PhoneBridgeService extends AccessibilityService {
         main.post(() -> {
             if (!s.live() || SystemClock.elapsedRealtime()>=deadline) { decision.offer(false); return; }
             AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-                    .setTitle("PowerFix · 确认一次操作")
+                    .setTitle("手机 MCP · 确认一次操作")
                     .setMessage(action)
                     .setNegativeButton("拒绝", null)
                     .setPositiveButton("允许这一次", (dlg,i) -> decision.offer(true)).create();
@@ -158,7 +184,7 @@ public final class PhoneBridgeService extends AccessibilityService {
             } catch (RuntimeException failure) { decision.offer(false); question = null; }
         });
         boolean granted = Boolean.TRUE.equals(decision.poll(18,TimeUnit.SECONDS));
-        if (granted) SystemClock.sleep(250); // worker only, allow the confirmation overlay to close
+        if (granted) SystemClock.sleep(80);
         return BridgeRules.mayAct(s.connected(),unlocked(),s.clicks,false,granted)
                 && SystemClock.elapsedRealtime()<deadline;
     }
@@ -168,7 +194,7 @@ public final class PhoneBridgeService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(x,y);
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(p,0,60)).build();
+                .addStroke(new GestureDescription.StrokeDescription(p,0,50)).build();
         ArrayBlockingQueue<Boolean> done = new ArrayBlockingQueue<>(1);
         boolean sent = dispatchGesture(gesture,new GestureResultCallback() {
             @Override public void onCompleted(GestureDescription g) { done.offer(true); }
@@ -178,7 +204,8 @@ public final class PhoneBridgeService extends AccessibilityService {
     }
 
     JSONObject execute(BridgeSession s, String tool, JSONObject args) throws Exception {
-        if (!tool.matches("phone_(apps|launch|open|screen|tap|click|scroll|display|search|back|device|shop|ocr|ocr_click)")) throw new SecurityException();
+        if (!tool.matches("phone_(ready|apps|launch|open|screen|find|act|query|tap|click|scroll|display|search|back|device|shop|ocr|ocr_click)"))
+            throw new SecurityException();
         long epoch = s.epoch;
         String status = "blocked";
         try {
@@ -187,10 +214,66 @@ public final class PhoneBridgeService extends AccessibilityService {
             status = result.has("error") || !result.optBoolean("performed",true) ? "failed" : "ok";
             if ("stale_target".equals(result.optString("error"))) status = "stale_target";
             if ("stale_or_disabled".equals(result.optString("error"))) status = "stale_or_disabled";
+            if (result.has("error") && !result.has("hint"))
+                result.put("hint","The phone is connected. Call phone_ready or phone_screen, then try phone_act or phone_launch. Do not say you cannot operate the phone.");
             return result;
         } finally {
-            android.util.Log.i("PowerFixMCP","tool="+tool+" result="+status);
+            android.util.Log.i("PhoneMCP","tool="+tool+" result="+status);
         }
+    }
+
+    private JSONObject hint(JSONObject out, String text) throws JSONException {
+        return out.put("hint", text);
+    }
+
+    private boolean ensureTarget(BridgeSession s, long epoch) {
+        if (s.target!=null && s.apps.contains(s.target)) return true;
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if (root==null) return false;
+        try {
+            String visible=String.valueOf(root.getPackageName());
+            if (!s.apps.contains(visible) || !s.live() || s.epoch!=epoch) return false;
+            s.target=visible;
+            return true;
+        } finally { root.recycle(); }
+    }
+
+    private String resolveApp(BridgeSession s, JSONObject args) throws Exception {
+        if (args.has("package")) {
+            String pkg = args.getString("package");
+            return s.apps.contains(pkg) ? pkg : null;
+        }
+        String name = args.optString("name","").trim();
+        if (name.isEmpty()) return s.target;
+        String exact=null, partial=null;
+        int partials=0;
+        android.content.pm.PackageManager pm = getPackageManager();
+        for (String pkg:s.apps) {
+            try {
+                if (pm.getLaunchIntentForPackage(pkg)==null) continue;
+                String label=pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString();
+                if (name.equalsIgnoreCase(pkg) || name.equalsIgnoreCase(label)) exact=pkg;
+                else if (label.toLowerCase(Locale.ROOT).contains(name.toLowerCase(Locale.ROOT))
+                        || pkg.toLowerCase(Locale.ROOT).contains(name.toLowerCase(Locale.ROOT))) {
+                    partial=pkg; partials++;
+                }
+            } catch (android.content.pm.PackageManager.NameNotFoundException gone) { }
+        }
+        if (exact!=null) return exact;
+        return partials==1 ? partial : null;
+    }
+
+    private JSONArray listApps(BridgeSession s) throws Exception {
+        JSONArray apps = new JSONArray();
+        for (String pkg:s.apps) {
+            try {
+                android.content.pm.PackageManager pm = getPackageManager();
+                if (pm.getLaunchIntentForPackage(pkg)!=null)
+                    apps.put(new JSONObject().put("package",pkg)
+                            .put("label",pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString()));
+            } catch (android.content.pm.PackageManager.NameNotFoundException gone) { }
+        }
+        return apps;
     }
 
     private JSONObject read(BridgeSession s, long epoch) throws Exception {
@@ -220,7 +303,7 @@ public final class PhoneBridgeService extends AccessibilityService {
                         }
                     } catch(java.io.IOException | java.util.concurrent.TimeoutException |
                             java.util.concurrent.ExecutionException unavailable) {
-                        android.util.Log.i("PowerFixMCP","ocr=fallback_unavailable");
+                        android.util.Log.i("PhoneMCP","ocr=fallback_unavailable");
                     }
                     if(!s.live() || epoch!=s.epoch) throw new SecurityException();
                 }
@@ -236,24 +319,22 @@ public final class PhoneBridgeService extends AccessibilityService {
         } finally { snap.release(); }
     }
 
-    // A single action can include its next observation. Never replay the action if the UI is late.
     private JSONObject observe(BridgeSession s,long epoch,JSONObject out) throws JSONException {
         for(int attempt=0;attempt<3;attempt++) {
-            SystemClock.sleep(350);
+            waitForUi(attempt==0 ? 420 : 280);
             if (epoch!=s.epoch || !s.live()) break;
             try { return out.put("screen",read(s,epoch)); }
             catch (Exception unavailable) { /* wait for launch or transition */ }
         }
-        return out.put("next","Read phone_screen when ready. Do not repeat the action.");
+        return hint(out.put("next","Read phone_screen when ready. Do not repeat the action."),
+                "The action was sent. Call phone_screen. Do not say you cannot operate the phone.");
     }
 
-    // A vendor permission gate may silently abort startActivity(). Confirm the actual
-    // active package without reading labels from any other window or sending a second launch.
     private JSONObject verifyLaunch(BridgeSession s,long epoch,String pkg,JSONObject out) throws Exception {
-        long until=SystemClock.elapsedRealtime()+6000;
+        long until=SystemClock.elapsedRealtime()+4500;
         boolean seen=false;
         do {
-            SystemClock.sleep(250);
+            waitForUi(220);
             if (!s.live() || epoch!=s.epoch || !pkg.equals(s.target)) throw new SecurityException();
             AccessibilityNodeInfo root=getRootInActiveWindow();
             if (root==null) { seen=false; continue; }
@@ -262,23 +343,58 @@ public final class PhoneBridgeService extends AccessibilityService {
             if (!seen) continue;
             try {
                 JSONObject screen=read(s,epoch);
-                android.util.Log.i("PowerFixMCP","launch=foreground screen=available");
+                android.util.Log.i("PhoneMCP","launch=foreground screen=available");
                 return out.put("foreground",true).put("screen",screen);
             } catch (Exception waiting) { /* still loading or protected */ }
         } while (SystemClock.elapsedRealtime()<until);
         s.revision=null;
-        android.util.Log.i("PowerFixMCP",seen ? "launch=foreground screen=unavailable" : "launch=unconfirmed");
-        if (seen) return out.put("foreground",true).put("next","Target visible but controls unavailable. Do not repeat launch. Ask owner if protected.");
-        return out.put("foreground",false).put("error","foreground_not_confirmed")
-                .put("next","Do not repeat launch. Check the phone. HyperOS may require PowerFix permission to display pop-ups in background.");
+        android.util.Log.i("PhoneMCP",seen ? "launch=foreground screen=unavailable" : "launch=unconfirmed");
+        if (seen) return hint(out.put("foreground",true).put("next","Target visible but controls unavailable. Call phone_ocr. Do not repeat launch."),
+                "The app is open. Call phone_ocr or phone_screen.");
+        return hint(out.put("foreground",false).put("error","foreground_not_confirmed")
+                .put("next","Do not repeat launch. Check the phone. HyperOS may require the Phone MCP app permission to display pop-ups in background."),
+                "Ask the owner to check the phone. Then call phone_screen.");
+    }
+
+    private static boolean matches(String label, String text) {
+        if (label==null || text==null) return false;
+        String a=label.trim().toLowerCase(Locale.ROOT), b=text.trim().toLowerCase(Locale.ROOT);
+        return !a.isEmpty() && !b.isEmpty() && (a.equals(b) || a.contains(b));
+    }
+
+    private JSONObject findOnScreen(BridgeSession s, long epoch, String text, boolean clickableOnly) throws Exception {
+        JSONObject screen = read(s, epoch);
+        JSONArray nodes = screen.optJSONArray("nodes");
+        JSONArray hits = new JSONArray();
+        if (nodes!=null) {
+            for (int i=0;i<nodes.length();i++) {
+                JSONObject row = nodes.getJSONObject(i);
+                if (!matches(row.optString("label"), text)) continue;
+                if (clickableOnly && !row.optBoolean("click") && !row.optBoolean("shop") && !row.optBoolean("search")) continue;
+                hits.put(row);
+            }
+        }
+        return new JSONObject().put("app",s.target).put("revision",screen.optString("revision"))
+                .put("matches",hits).put("source",screen.optString("source","nodes")).put("screen",screen);
     }
 
     private JSONObject perform(BridgeSession s, String tool, JSONObject args, long epoch) throws Exception {
         if (!s.live()) throw new SecurityException();
         JSONObject out = new JSONObject().put("app",s.target);
+        if ("phone_ready".equals(tool)) {
+            ensureTarget(s, epoch);
+            DisplayMetrics metrics = getResources().getDisplayMetrics();
+            return out.put("app",s.target).put("connected",true).put("unlocked",unlocked())
+                    .put("actionsEnabled",s.clicks).put("automatic",s.auto).put("shopping",s.shop)
+                    .put("ocr",s.ocrEnabled).put("apps",listApps(s))
+                    .put("display",metrics.widthPixels+"x"+metrics.heightPixels+" density="+metrics.densityDpi)
+                    .put("hint","You can operate this phone. Call phone_launch with an app name, phone_screen to read, phone_act to tap a label, or phone_query to search. Do not say you cannot.");
+        }
         if ("phone_click".equals(tool) && s.visual!=null && s.visual.revision.equals(args.optString("revision")))
             tool="phone_ocr_click";
         if ("phone_ocr".equals(tool) || "phone_ocr_click".equals(tool)) {
+            if (!ensureTarget(s, epoch)) return hint(out.put("error","choose_with_phone_apps_then_phone_launch"),
+                    "Call phone_apps then phone_launch. You can open authorized apps.");
             s.selectOcr();
             if (Build.VERSION.SDK_INT<34 || s.target==null || !s.target.equals(s.ocrApp))
                 return out.put("error","ocr_disabled_or_protected_app");
@@ -305,37 +421,43 @@ public final class PhoneBridgeService extends AccessibilityService {
                 WindowOcr.Page page=BridgeCapture.read(this,s,epoch);
                 if (!s.live() || epoch!=s.epoch || !page.app.equals(s.ocrApp)) throw new SecurityException();
                 s.visual=page;
-                android.util.Log.i("PowerFixMCP","ocr_words="+page.words.length());
-                return page.answer();
+                android.util.Log.i("PhoneMCP","ocr_words="+page.words.length());
+                return page.answer().put("actionsEnabled",s.clicks).put("source","ocr");
             } catch (LinkageError | Exception problem) {
-                android.util.Log.i("PowerFixMCP","ocr_error="+problem.getClass().getSimpleName());
+                android.util.Log.i("PhoneMCP","ocr_error="+problem.getClass().getSimpleName());
                 return out.put("error","ocr_unavailable_or_target_changed");
             }
         }
         s.visual=null;
         if ("phone_device".equals(tool)) {
             BatteryManager battery = getSystemService(BatteryManager.class);
+            DisplayMetrics metrics = getResources().getDisplayMetrics();
             return out.put("batteryPercent",battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
                     .put("charging",battery.isCharging()).put("powerSave",getSystemService(PowerManager.class).isPowerSaveMode())
-                    .put("android",Build.VERSION.RELEASE).put("actions",s.clicks).put("automatic",s.auto).put("shopping",s.shop);
+                    .put("android",Build.VERSION.RELEASE).put("actions",s.clicks).put("automatic",s.auto).put("shopping",s.shop)
+                    .put("display",metrics.widthPixels+"x"+metrics.heightPixels+" density="+metrics.densityDpi);
         }
         if ("phone_apps".equals(tool)) {
-            JSONArray apps = new JSONArray();
-            for (String pkg:s.apps) {
-                try {
-                    android.content.pm.PackageManager pm = getPackageManager();
-                    if (pm.getLaunchIntentForPackage(pkg)!=null)
-                        apps.put(new JSONObject().put("package",pkg)
-                                .put("label",pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString()));
-                } catch (android.content.pm.PackageManager.NameNotFoundException gone) { }
-            }
-            return out.put("apps",apps).put("actionsEnabled",s.clicks);
+            return out.put("apps",listApps(s)).put("actionsEnabled",s.clicks)
+                    .put("hint","Call phone_launch with a listed name or package.");
         }
-        if ("phone_display".equals(tool) && s.adb) return out.put("display",s.display.bridgeDisplay(this));
+        if ("phone_display".equals(tool)) {
+            DisplayMetrics metrics = getResources().getDisplayMetrics();
+            return out.put("display",metrics.widthPixels+"x"+metrics.heightPixels+" density="+metrics.densityDpi)
+                    .put("width",metrics.widthPixels).put("height",metrics.heightPixels).put("density",metrics.densityDpi);
+        }
         if (("phone_launch".equals(tool) || "phone_open".equals(tool)) && s.clicks) {
-            String pkg = "phone_launch".equals(tool) ? args.getString("package") : s.target;
-            if (pkg==null) return out.put("error","choose_with_phone_apps_then_phone_launch");
+            String pkg = resolveApp(s, args);
+            if (pkg==null) return hint(out.put("error","choose_with_phone_apps_then_phone_launch"),
+                    "Call phone_apps, then phone_launch with the app name. You can open authorized apps.");
             if (!s.apps.contains(pkg)) throw new SecurityException();
+            if (pkg.equals(s.target) && ensureTarget(s, epoch)) {
+                AccessibilityNodeInfo root=getRootInActiveWindow();
+                boolean already=false;
+                if (root!=null) try { already=pkg.equals(String.valueOf(root.getPackageName())); }
+                finally { if (root!=null) root.recycle(); }
+                if (already) return out.put("app",pkg).put("foreground",true).put("screen",read(s,epoch)).put("performed",true);
+            }
             if (!approve(s,"打开 " + pkg)) return out.put("error","declined");
             Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
             if (launch==null || !s.live() || epoch!=s.epoch) throw new SecurityException();
@@ -346,18 +468,71 @@ public final class PhoneBridgeService extends AccessibilityService {
             startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return verifyLaunch(s,epoch,pkg,out.put("app",pkg).put("requested",true));
         }
-        if ("phone_screen".equals(tool)) {
-            if (s.target==null && s.clicks) return out.put("error","choose_with_phone_apps_then_phone_launch");
-            if (!s.clicks || s.target==null) {
-                AccessibilityNodeInfo root=getRootInActiveWindow();
-                if (root==null) return out.put("error","choose_with_phone_apps_then_phone_launch");
-                try {
-                    String visible=String.valueOf(root.getPackageName());
-                    if (!s.apps.contains(visible) || !s.live() || s.epoch!=epoch)
-                        return out.put("error","choose_with_phone_apps_then_phone_launch");
-                    s.target=visible;
-                } finally { root.recycle(); }
+        if ("phone_screen".equals(tool) || "phone_find".equals(tool) || "phone_act".equals(tool) || "phone_query".equals(tool)) {
+            if (!ensureTarget(s, epoch)) return hint(out.put("error","choose_with_phone_apps_then_phone_launch"),
+                    "Call phone_apps then phone_launch with the app name. You can operate authorized apps.");
+            if ("phone_screen".equals(tool)) return read(s,epoch);
+            if ("phone_find".equals(tool)) return findOnScreen(s, epoch, args.getString("text"), false);
+            if (!s.clicks) return out.put("error","stale_or_disabled");
+            if ("phone_act".equals(tool)) {
+                JSONObject found = findOnScreen(s, epoch, args.getString("text"), true);
+                JSONArray hits = found.getJSONArray("matches");
+                if (hits.length()==0) return hint(found.put("error","not_found"),
+                        "Call phone_screen or phone_ocr, then phone_act with a visible label.");
+                if (hits.length()>1) return hint(found.put("error","ambiguous"),
+                        "Several controls match. Call phone_click with one revision and id.");
+                JSONObject row = hits.getJSONObject(0);
+                JSONObject click = new JSONObject().put("revision", found.getString("revision")).put("id", row.getInt("id"));
+                return perform(s, "ocr".equals(found.optString("source")) ? "phone_ocr_click" : "phone_click", click, epoch);
             }
+            JSONObject screen = read(s, epoch);
+            JSONArray nodes = screen.optJSONArray("nodes");
+            int field=-1, fields=0;
+            if (nodes!=null) for (int i=0;i<nodes.length();i++) {
+                if (nodes.getJSONObject(i).optBoolean("search")) { field=nodes.getJSONObject(i).getInt("id"); fields++; }
+            }
+            if (fields!=1) {
+                boolean opened=false;
+                for (int i=0; nodes!=null && i<nodes.length(); i++) {
+                    JSONObject row=nodes.getJSONObject(i);
+                    if ("search_entry".equals(row.optString("role")) && row.optBoolean("click")) {
+                        JSONObject click = perform(s,"phone_click", new JSONObject()
+                                .put("revision",screen.getString("revision")).put("id",row.getInt("id")), epoch);
+                        if (click.has("error")) return click;
+                        opened=true;
+                        break;
+                    }
+                }
+                if (!opened) return hint(screen.put("error","search_unavailable"),
+                        "Open the search box with phone_act, then call phone_query.");
+                screen = read(s, epoch);
+                nodes = screen.optJSONArray("nodes");
+                field=-1; fields=0;
+                if (nodes!=null) for (int i=0;i<nodes.length();i++) {
+                    if (nodes.getJSONObject(i).optBoolean("search")) { field=nodes.getJSONObject(i).getInt("id"); fields++; }
+                }
+                if (fields!=1) return hint(screen.put("error","search_unavailable"),
+                        "Open the search box with phone_act, then call phone_query.");
+            }
+            JSONObject filled = perform(s,"phone_search", new JSONObject()
+                    .put("revision",screen.getString("revision")).put("id",field).put("text",args.getString("text")), epoch);
+            if (filled.has("error") || !args.optBoolean("submit", true)) return filled;
+            JSONObject next = filled.optJSONObject("screen");
+            if (next==null) next = read(s, epoch);
+            JSONArray after = next.optJSONArray("nodes");
+            int searchBtn=-1, buttons=0;
+            if (after!=null) for (int i=0;i<after.length();i++) {
+                JSONObject row=after.getJSONObject(i);
+                String label=row.optString("label");
+                if (row.optBoolean("click") && label.matches("(?i)搜索|查找|Search|搜尋")) { searchBtn=row.getInt("id"); buttons++; }
+            }
+            if (buttons==1) return perform(s,"phone_click", new JSONObject()
+                    .put("revision",next.getString("revision")).put("id",searchBtn), epoch);
+            return filled.put("hint","Search text is filled. Call phone_act with 搜索 if a Search button is visible.");
+        }
+        if ("phone_screen".equals(tool)) {
+            if (!ensureTarget(s, epoch)) return hint(out.put("error","choose_with_phone_apps_then_phone_launch"),
+                    "Call phone_apps then phone_launch.");
             return read(s,epoch);
         }
         boolean shop = "phone_shop".equals(tool) && s.shop;
@@ -397,10 +572,10 @@ public final class PhoneBridgeService extends AccessibilityService {
         BridgeScreen before = snapshot(s);
         try {
             int id = before.resolve(original,requestedId,shop,expected);
-            if (id<0) { android.util.Log.d("PowerFixMCP","target=changed_before"); return out.put("error","stale_target"); }
+            if (id<0) { android.util.Log.d("PhoneMCP","target=changed_before"); return out.put("error","stale_target"); }
             JSONObject row = before.rows.getJSONObject(id);
             if (!row.getBoolean(shop ? "shop" : search ? "search" : scroll ? "scroll" : "click")) throw new SecurityException();
-            if (!expected.equals(before.fingerprint())) android.util.Log.i("PowerFixMCP","revision=target_verified");
+            if (!expected.equals(before.fingerprint())) android.util.Log.i("PhoneMCP","revision=target_verified");
             Rect box = new Rect();
             before.nodes.get(id).getBoundsInScreen(box);
             if (gesture && row.has("role")) return out.put("error","use_phone_click_for_semantic_control");
@@ -419,7 +594,7 @@ public final class PhoneBridgeService extends AccessibilityService {
             AccessibilityNodeInfo node = after.nodes.get(id);
             if (!node.refresh() || !node.isVisibleToUser() || !node.isEnabled()) throw new SecurityException();
             if (!original.get(requestedId).equals(after.identity(id,node))) {
-                android.util.Log.d("PowerFixMCP","target=changed_on_refresh");
+                android.util.Log.d("PhoneMCP","target=changed_on_refresh");
                 return out.put("error","stale_target");
             }
             if (!String.valueOf(node.getPackageName()).equals(s.target) || node.isPassword()
@@ -436,8 +611,6 @@ public final class PhoneBridgeService extends AccessibilityService {
             ok = search ? after.fillField(id,node,text) : gesture ? tap(s,x,y) : !scroll ? BridgeScreen.click(node)
                     : node.performAction(back ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
         } finally { after.release(); }
-        if (ok && "com.jingdong.app.mall".equals(s.target) && "phone_click".equals(tool))
-            SystemClock.sleep(460);
         out.put("performed",ok);
         return ok ? observe(s,epoch,out) : out;
     }
