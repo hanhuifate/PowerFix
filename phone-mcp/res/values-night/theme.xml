@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page">#0F1421</color>
+    <color name="surface">#1B2233</color>
+    <color name="ink">#EEF2FF</color>
+    <color name="secondary">#BCC5D9</color>
+    <color name="line">#333D54</color>
+    <color name="primary">#ADBEFF</color>
+    <color name="on_primary">#132969</color>
+    <color name="tonal">#28365D</color>
+    <color name="success">#7FDCBF</color>
+    <color name="danger">#FFADB0</color>
+    <style name="PhoneMcpTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:statusBarColor">@color/page</item>
+        <item name="android:navigationBarColor">@color/page</item>
+        <item name="android:colorAccent">@color/primary</item>
+        <item name="android:colorControlActivated">@color/primary</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+</resources>

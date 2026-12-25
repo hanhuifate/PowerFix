@@ -1,4 +1,4 @@
-package com.operit.powerfix;
+package com.operit.phonemcp;
 
 import android.os.Handler;
 import android.os.Looper;
@@ -34,7 +34,6 @@ final class BridgeSession implements Runnable {
     volatile long epoch;
     long revisionAt;
     final boolean clicks, adb, auto, keep, named, shop;
-    final WirelessAdbSetup display = new WirelessAdbSetup(false, true);
     final long started = SystemClock.elapsedRealtime();
     private final PhoneBridgeService service;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -67,7 +66,7 @@ final class BridgeSession implements Runnable {
 
     void start() {
         if (!keep) main.postDelayed(timeout, 600_000);
-        new Thread(this, "PowerFixBridge").start();
+        new Thread(this, "PhoneMcpBridge").start();
     }
     void close() {
         closed = true;
@@ -76,7 +75,6 @@ final class BridgeSession implements Runnable {
         main.removeCallbacks(timeout);
         new Thread(() -> {
             if (server != null) server.close();
-            display.cancel();
             HttpsURLConnection c = active;
             if (c != null) c.disconnect();
         }, "StopBridge").start();
@@ -163,7 +161,7 @@ final class BridgeSession implements Runnable {
                     }
                 }));
             } finally {
-                if (server!=null) android.util.Log.i("PowerFixMCP","tunnel ended stage="+server.stage);
+                if (server!=null) android.util.Log.i("PhoneMCP","tunnel ended stage="+server.stage);
             }
     }
     private void relay() throws Exception {

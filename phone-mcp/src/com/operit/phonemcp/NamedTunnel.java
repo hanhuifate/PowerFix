@@ -1,4 +1,4 @@
-package com.operit.powerfix;
+package com.operit.phonemcp;
 
 import android.content.Context;
 import android.security.keystore.KeyGenParameterSpec;
@@ -16,13 +16,17 @@ import org.json.JSONObject;
 
 /** Only the connector credential is imported. Never import the Cloudflare account certificate. */
 final class NamedTunnel {
-    private static final String ALIAS = "powerfix-named-v1";
+    private static final String ALIAS = "phonemcp-named-v1";
     private static AtomicFile file(Context c) {
         return new AtomicFile(new File(c.getNoBackupFilesDir(), ALIAS));
     }
     static File incoming(Context c) {
         File dir = c.getExternalFilesDir(null);
-        return dir == null ? null : new File(dir,"powerfix-tunnel.json");
+        if (dir == null) return null;
+        File preferred = new File(dir, "phone-mcp-tunnel.json");
+        if (preferred.isFile()) return preferred;
+        File legacy = new File(dir, "powerfix-tunnel.json");
+        return legacy.isFile() ? legacy : preferred;
     }
     static boolean configured(Context c) { return file(c).getBaseFile().isFile(); }
 

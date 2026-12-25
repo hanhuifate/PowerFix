@@ -1,4 +1,4 @@
-package com.operit.powerfix;
+package com.operit.phonemcp;
 
 import android.content.Context;
 import android.graphics.*;
@@ -33,33 +33,45 @@ final class WindowOcr {
         }
         if(!tmp.renameTo(dest)) throw new IOException();
     }
-    static Page recognize(Context c,Bitmap image,String app,int window) throws Exception {
-        boolean calc="com.miui.calculator".equals(app);
+    private static TessBaseAPI engApi, mixedApi;
+    private static synchronized TessBaseAPI engine(Context c, boolean calc) throws Exception {
         data(c,"eng");
         if(!calc) data(c,"chi_sim");
+        TessBaseAPI api = calc ? engApi : mixedApi;
+        if (api!=null) return api;
+        api = new TessBaseAPI();
+        if (!api.init(c.getNoBackupFilesDir().getAbsolutePath(),calc?"eng":"chi_sim+eng",1)) {
+            api.recycle();
+            throw new IOException("init");
+        }
+        if (calc) engApi=api; else mixedApi=api;
+        return api;
+    }
+    static synchronized void release() {
+        if (engApi!=null) { engApi.recycle(); engApi=null; }
+        if (mixedApi!=null) { mixedApi.recycle(); mixedApi=null; }
+    }
+    static synchronized Page recognize(Context c,Bitmap image,String app,int window) throws Exception {
+        boolean calc="com.miui.calculator".equals(app);
         Page page=new Page(app,window);
-        TessBaseAPI api=new TessBaseAPI();
-        try {
-            if (!api.init(c.getNoBackupFilesDir().getAbsolutePath(),calc?"eng":"chi_sim+eng",1))
-                throw new IOException("init");
-            api.setPageSegMode(11);
-            api.setImage(image);
-            String all=api.getUTF8Text();
-            if (all==null || BridgeRules.privateView(all) || BridgeRules.checkout(all)
-                    || all.matches("(?is).*(密码|验证码|收货地址|付款|银行卡|账号登录|短信验证|password|verification code|payment).*"))
-                throw new SecurityException();
-            ResultIterator it=api.getResultIterator();
-            if(it!=null) try {
-                it.begin();
-                do {
-                    String word=it.getUTF8Text(3);
-                    if(word==null || word.trim().isEmpty() || it.confidence(3)<40) continue;
-                    add(page,word.trim(),it.getBoundingRect(3),it.confidence(3),calc);
-                } while(page.words.length()<120 && it.next(3));
-            } finally {it.delete();}
-            if(calc) calculatorDigits(api,image,page);
-            return page;
-        } finally { api.recycle(); }
+        TessBaseAPI api=engine(c,calc);
+        api.setPageSegMode(11);
+        api.setImage(image);
+        String all=api.getUTF8Text();
+        if (all==null || BridgeRules.privateView(all) || BridgeRules.checkout(all)
+                || all.matches("(?is).*(密码|验证码|收货地址|付款|银行卡|账号登录|短信验证|password|verification code|payment).*"))
+            throw new SecurityException();
+        ResultIterator it=api.getResultIterator();
+        if(it!=null) try {
+            it.begin();
+            do {
+                String word=it.getUTF8Text(3);
+                if(word==null || word.trim().isEmpty() || it.confidence(3)<40) continue;
+                add(page,word.trim(),it.getBoundingRect(3),it.confidence(3),calc);
+            } while(page.words.length()<120 && it.next(3));
+        } finally {it.delete();}
+        if(calc) calculatorDigits(api,image,page);
+        return page;
     }
     // Sparse text mode sometimes misses isolated digits. Recognize individual connected
     // components too. The boxes come from the image, never from fixed keypad coordinates.
@@ -109,7 +121,9 @@ final class WindowOcr {
     private static void add(Page p,String label,Rect b,float confidence,boolean calc) throws JSONException {
         if (b==null || b.isEmpty() || confidence<40 || p.words.length()>=120) return;
         for(int i=0;i<p.boxes.size();i++) if(p.boxes.get(i).contains(b.centerX(),b.centerY())) return;
-        boolean allow=confidence>=65 && (calc ? label.matches("[0-9]") : label.matches("搜索|查找|返回|下一页|上一页|详情|Search|Back|Next"));
+        boolean allow=calc ? confidence>=65 && label.matches("[0-9]")
+                : confidence>=70 && label.length()<=24 && BridgeRules.safe(label)
+                    && !BridgeRules.checkout(label) && !BridgeRules.privateView(label);
         p.words.put(new JSONObject().put("id",p.boxes.size()).put("label",label.substring(0,Math.min(label.length(),64)))
                 .put("box",new JSONArray(Arrays.asList(b.left,b.top,b.right,b.bottom))).put("click",allow));
         p.boxes.add(b);

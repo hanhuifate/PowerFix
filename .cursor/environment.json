@@ -1,0 +1,5 @@
+{
+  "virtualization": "nested",
+  "install": "bash .cursor/install-android.sh",
+  "start": ""
+}

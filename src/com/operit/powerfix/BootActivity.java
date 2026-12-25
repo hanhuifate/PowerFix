@@ -212,8 +212,11 @@ public final class BootActivity extends Activity {
         ui.body(body,"锁屏时只有声音、看不到 Gemini，先检查此项。",0);
         googlePopup=ui.link(body,"",this::openLockPermission);
         ui.body(body,"允许 Google 从后台显示助手界面。",0);
-        selfPopup=ui.link(body,"",() -> openAppPermissions(getPackageName()));
-        ui.body(body,"手机 MCP 切换应用时需要。只用电源键唤醒可跳过。",0);
+        selfPopup=ui.link(body,"",() -> {
+            if (PluginHost.installed(this)) PluginHost.appDetails(this);
+            else PluginHost.install(this);
+        });
+        ui.body(body,"手机 MCP 插件切换应用时需要。只用电源键唤醒可跳过。",0);
         showPermissionResults(null);
         ui.divider(body,12);
         ui.external(body,"后台自启动 · Google 和 PowerFix",this::openBackgroundAutostartSettings);
@@ -227,9 +230,8 @@ public final class BootActivity extends Activity {
     private void showPermissionResults(String output) {
         ui.permissionButton(googleLock,"Google · 锁屏显示",WakePermissionRules.value(output,false,10020));
         ui.permissionButton(googlePopup,"Google · 后台弹出界面",WakePermissionRules.value(output,false,10021));
-        Boolean self=WakePermissionRules.value(output,true,10021);
-        ui.permissionButton(selfPopup,"PowerFix · 后台弹出界面",self);
-        extensionPanel.backgroundStatus(self);
+        ui.permissionButton(selfPopup,"手机 MCP · 后台弹出界面", PluginHost.installed(this) ? null : false);
+        extensionPanel.backgroundStatus(PluginHost.installed(this) ? null : false);
     }
 
     private void inspectWakePermissions() {

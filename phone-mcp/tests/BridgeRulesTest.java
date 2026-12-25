@@ -1,9 +1,10 @@
-package com.operit.powerfix;
+package com.operit.phonemcp;
 public class BridgeRulesTest {
     public static void main(String[] args) {
         String url="https://relay.example/device/1234567890123456789012345678901234567890123";
         if (!BridgeRules.allowed("com.miui.calculator") || BridgeRules.allowed("com.android.settings")
-                || BridgeRules.allowed("com.operit.powerfix") || BridgeRules.allowed("com.android.permissioncontroller")
+                || BridgeRules.allowed("com.operit.powerfix") || BridgeRules.allowed("com.operit.phonemcp")
+                || BridgeRules.allowed("com.android.permissioncontroller")
                 || BridgeRules.safe("确认付款") || BridgeRules.safe("Delete") || !BridgeRules.safe("计算")
                 || !BridgeRules.validEndpoint(url) || BridgeRules.validEndpoint(url.replace("https","http"))
                 || BridgeRules.validEndpoint(url.replace("relay","x@relay")) || BridgeRules.validEndpoint(url+"?token")
@@ -26,8 +27,11 @@ public class BridgeRulesTest {
             throw new AssertionError();
         for (int flags=0;flags<8;flags++) if(BridgeRules.restore((flags&1)>0,(flags&2)>0,(flags&4)>0)!=(flags==7))
             throw new AssertionError();
-        for(String dangerous:new String[]{"下 单","加入购物车","立即购买","checkout","Place order","转账","确认付款","开通会员","ＰＡＹ　ＮＯＷ","发送","删除"})
-            if (BridgeRules.safe(dangerous)) throw new AssertionError(dangerous);
+        for(String dangerous:new String[]{"下 单","加入购物车","立即购买","checkout","Place order","转账","确认付款","开通会员","ＰＡＹ　ＮＯＷ","发送","删除","点击跳转5秒并付费"})
+            if (BridgeRules.safe(dangerous) || !BridgeRules.risk(dangerous) && dangerous.contains("付费")) throw new AssertionError(dangerous);
+        if (!BridgeRules.meaningful("关闭") || BridgeRules.meaningful("|") || !BridgeRules.wheel("0\n1\n2\n3\n4\n5\n6\n7\n8\n9")
+                || !BridgeRules.chooser("com.android.intentresolver") || BridgeRules.chooser("com.miui.calculator")
+                || !BridgeRules.input("备注一行") || BridgeRules.input("bad\u0001")) throw new AssertionError("helpers");
         for(String label:new String[]{"加入购物车","结算(1)","去结算","Add to cart","Checkout"})
             if (!BridgeRules.shopButton(label)||BridgeRules.safe(label)) throw new AssertionError(label);
         for(String label:new String[]{"提交订单","确认付款","结算并付款","去结算并下单","Pay now","先用后付","货到付款"})

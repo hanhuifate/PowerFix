@@ -27,7 +27,7 @@ async def run():
                 info=await client.initialize()
                 print(info.serverInfo.name,info.protocolVersion)
                 tools=(await client.list_tools()).tools
-                assert len(tools)==14
+                assert len(tools)==23
                 print([t.name for t in tools])
                 async with httpx.AsyncClient(trust_env=False,headers={"Authorization":"Bearer "+b}) as phone:
                     poll=asyncio.create_task(phone.post(base+"/device/poll",json={}))

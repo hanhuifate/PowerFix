@@ -1,14 +1,14 @@
-# PowerFix 3.6.5
+# PowerFix 3.7.0
 
-让 Android 长按电源键唤起默认数字助理。在支持的小米系系统上，还可以把「小爱同学」转给 Gemini。兼容设备可以长按屏幕底边打开 Google 即圈即搜，横条隐藏时也能用。想让 Gemini 读屏和操作应用时，再配置手机 MCP。
+让 Android 长按电源键唤起默认数字助理。在支持的小米系系统上，还可以把「小爱同学」转给 Gemini。兼容设备可以长按屏幕底边打开 Google 即圈即搜，横条隐藏时也能用。想让 Gemini 读屏和操作应用时，安装独立的[手机 MCP 插件](phone-mcp/README.md)。
 
-**[下载稳定版 v3.6.5 APK](https://github.com/hanhuifate/PowerFix/releases/download/v3.6.5/PowerFix-v3.6.5.apk)** · [使用指南](docs/usage.md) · [手机 MCP 配置](phone-bridge/README.md) · [v3.6.5 变化](docs/release-v3.6.5.md) · [最新稳定版](https://github.com/hanhuifate/PowerFix/releases/latest)
+**[下载稳定版 v3.6.5 APK](https://github.com/hanhuifate/PowerFix/releases/download/v3.6.5/PowerFix-v3.6.5.apk)** · [使用指南](docs/usage.md) · [手机 MCP 插件](phone-mcp/README.md) · [v3.6.5 变化](docs/release-v3.6.5.md) · [最新稳定版](https://github.com/hanhuifate/PowerFix/releases/latest)
 
 ## 本版改进
 
-- **小爱转接**　兼容已更新的小爱系统组件和直接启动 Google 的长按快捷方式。恢复时只检查主用户的检测服务。喊话仍出现小爱时，关闭浮窗，回「助手唤醒」查看最近一次转接状态。[排查方法](docs/usage.md#喊话后仍然出现小爱)
-- **电源键和权限**　更多小米系系统可查看唤醒权限和自启动入口。读取快捷键受限时显示「待核对快捷键」，只在确认长按动作指向小爱时尝试关闭。
-- **即圈即搜**　兼容首指使用不同触控槽位的驱动。若系统上报多块触控屏，只有能确认唯一启用的触控屏时才启动检测。
+- **手机 MCP 插件**　读屏和操作从 PowerFix 中拆出，成为可单独安装的「手机 MCP」。PowerFix 在「扩展功能」里检测并打开该插件。
+- **更快、更通用**　按应用名打开、按可见文字点击或搜索；操作后等待界面事件。普通点击不再标成破坏性操作。
+- **主动试用**　连接后助手应先调用 `phone_ready` 再操作，插件可复制试用提示词，减少直接回复做不到。
 
 ## 长按底边即圈即搜
 
@@ -42,9 +42,9 @@ v3.6.5 在 Android 11 及以上版本开放入口，根据触控屏上报的坐�
 | 锁屏显示 Gemini | HyperOS 给 **Google** 允许「锁屏显示」，再在 Gemini 设置开启「在锁屏状态下使用 Gemini」 | 只在解锁后使用时可跳过 |
 | 定闹钟、开手电筒、调音量、打开 App | 在 Gemini 手机端关联「设备助手」。手电筒和音量还需要 Google 为默认数字助理 | 无需 PowerFix 手机控制或 MCP |
 | 读通知、按姓名拨号 | 分别给 **Google** 开通知访问，或电话和通讯录权限 | 只用唤醒或 MCP 时无需开启。导入联系人另需授权 PowerFix |
-| MCP 读屏和操作 | 系统无障碍开启 **PowerFix 手机控制**。HyperOS 切换应用还要给 **PowerFix** 允许「后台弹出界面」 | 只有跨应用读屏和操作才需要。普通 MCP 无需无线调试、Root 或 Shizuku |
+| MCP 读屏和操作 | 安装 **手机 MCP** 插件，系统无障碍开启 **手机 MCP 控制**。HyperOS 切换应用还要给 **手机 MCP** 允许「后台弹出界面」 | 只有跨应用读屏和操作才需要。普通 MCP 无需无线调试、Root 或 Shizuku |
 
-在「助手唤醒 → 唤醒权限检查」可进入对应应用的权限页。**Google 的后台弹出权限用于显示助手，PowerFix 的同名权限用于 MCP 打开其他应用。** 灰色小勾表示已核实，显示「去核对」时请打开系统页面确认。[完整权限说明与撤销方法](docs/usage.md#权限说明)
+在「助手唤醒 → 唤醒权限检查」可进入对应应用的权限页。**Google 的后台弹出权限用于显示助手，手机 MCP 插件的同名权限用于打开其他应用。** 灰色小勾表示已核实，显示「去核对」时请打开系统页面确认。[完整权限说明与撤销方法](docs/usage.md#权限说明)
 
 ## 第一次设置唤醒
 
@@ -52,18 +52,19 @@ v3.6.5 在 Android 11 及以上版本开放入口，根据触控屏上报的坐�
 2. 点「应用设置」。如需授权，Android 11 及以上连上可信 Wi-Fi，允许配对通知，在无线调试页点「使用配对码配对设备」。保持弹窗打开，下拉展开 PowerFix 通知，输入六位码并发送。完成后自动应用，可关闭无线调试。
 3. 先在亮屏解锁时长按电源键。确认能唤起后，再按需配置[息屏唤醒](docs/usage.md#息屏唤醒)或[小爱语音转接](docs/usage.md#用小爱同学唤起-gemini)。息屏补救仅在 HyperOS 上提供，能否触发取决于系统事件和锁屏权限。
 
-小爱转接和即圈即搜共用的辅助进程在重启后需要重新启动。「重启后自动恢复转接」会在首次解锁并接入可信 Wi-Fi 后尝试临时开启无线调试。手机 MCP 的「重启解锁后恢复」单独配置，使用固定域名，普通屏幕操作无需 ADB。[配对、电脑授权与重启排障](docs/usage.md#首次使用)
+小爱转接和即圈即搜共用的辅助进程在重启后需要重新启动。「重启后自动恢复转接」会在首次解锁并接入可信 Wi-Fi 后尝试临时开启无线调试。手机 MCP 插件的「重启解锁后恢复」单独配置，使用固定域名，普通屏幕操作无需 ADB。[配对、电脑授权与重启排障](docs/usage.md#首次使用)
 
 ## 连接 Gemini 和手机 MCP
 
-1. **手机端**　打开「扩展功能」，展开最下方默认收起的「手机 MCP」。开启「PowerFix 手机控制」，在系统无障碍中允许同名服务。HyperOS 用户核对上表的后台弹出权限。
-2. **先试计算器**　选择「临时隧道」「逐次确认」「10 分钟」。展开「应用范围与高级选项」，核对列表，首次建议只保留计算器。点「启动手机 MCP」并确认，等上线后点「复制 Gemini 连接地址」。
-3. **网页版**　在 [Gemini](https://gemini.google.com/) 打开「设置 → 关联应用 → 添加自定义应用」，粘贴完整地址并连接。**用鼠标左键点击「可执行操作」，改为「允许」。** 手机上的逐次确认仍然有效。入口和账号条件见[接入指南](phone-bridge/README.md#先检查-gemini-入口)。
-4. **验证和断开**　手机亮屏解锁，在新对话选择 `@PowerFix Phone Bridge`，发送「打开计算器，点一次数字 7，再读屏确认」。用完点「立即断开」。折叠面板不会断开。
+1. **安装插件**　打开「扩展功能」，展开最下方的「手机 MCP 插件」。未安装时先安装「手机 MCP」，再点「打开手机 MCP」。
+2. **手机端**　在插件中开启「手机 MCP 控制」，于系统无障碍允许同名服务。HyperOS 给手机 MCP 允许后台弹出界面。
+3. **先试计算器**　选择「临时隧道」「逐次确认」「10 分钟」。首次建议只保留计算器。点「启动手机 MCP」，等上线后复制连接地址。
+4. **网页版**　在 [Gemini](https://gemini.google.com/) 打开「设置 → 关联应用 → 添加自定义应用」，粘贴完整地址并连接。**用鼠标左键点击「可执行操作」，改为「允许」。**
+5. **验证和断开**　手机亮屏解锁，在新对话选择 `@PowerFix Phone Bridge`，发送「先调用 phone_ready，再打开计算器，点一次数字 7，再读屏确认。不要说做不到。」用完在插件中点「立即断开」。
 
 **连接地址含密钥。** 只粘贴到连接器设置，不要放进对话、截图或公开仓库。「自动放行」允许持有地址的人在手机解锁时直接操作授权范围内的应用，包括加购和进入结算页。下单和付款需本人接手。Android 14 及以上在控件不可用时可自动使用本机 OCR，截图留在手机，识别出的文字和位置会交给连接方。
 
-[固定域名与重启恢复](phone-bridge/README.md#固定域名与重启恢复) · [自建中转](phone-bridge/README.md#自建-https-中转) · [连接失败与 404](phone-bridge/README.md#示例与排障)
+[插件说明与自建中转](phone-mcp/README.md)
 
 ## 安装与更新
 
@@ -71,10 +72,11 @@ v3.6.5 在 Android 11 及以上版本开放入口，根据触控屏上报的坐�
 
 ## 构建
 
-首次构建会按 tunnel_lib.py 中的版本下载并核对两个架构的 cloudflared 包，也可预先放在 third_party/cloudflared/。Windows 上使用 Python 3.9+、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.1。
+PowerFix 与手机 MCP 插件分开构建。插件首次构建会按 tunnel_lib.py 核对 cloudflared。使用 Python 3.9+、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.1。
 
-```powershell
-python build.py --test --sdk 'D:\Android' --output 'PowerFix-unsigned.apk'
+```sh
+python3 build.py --test --sdk "$ANDROID_HOME" --output PowerFix-unsigned.apk
+python3 phone-mcp/build.py --test --sdk "$ANDROID_HOME" --output PhoneMcp-unsigned.apk
 ```
 
 该命令输出已对齐的未签名 APK。覆盖安装要求签名证书与手机上已安装的版本一致。签名密钥与密码由本机另行提供。
