@@ -23,8 +23,8 @@ public final class CheckTunnel extends Instrumentation {
                             SystemClock.sleep(1400);
                             JSONObject init=post(url,"initialize");
                             if(!init.getJSONObject("serverInfo").getString("name").equals("PowerFix Phone Bridge")) throw new Exception();
-                            if(post(url,"tools/list").getJSONArray("tools").length()!=18)throw new Exception();
-                            report.putString("result","OK: HTTPS initialize and list 18 tools");
+                            if(post(url,"tools/list").getJSONArray("tools").length()!=23)throw new Exception();
+                            report.putString("result","OK: HTTPS initialize and list 23 tools");
                             break;
                         }catch(Exception e){report.putString("latestAttempt",e.getClass().getSimpleName());}
                     }

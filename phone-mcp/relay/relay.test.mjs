@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 test('same tool contract on Android and relay',()=>{
   assert.deepEqual(tools,JSON.parse(readFileSync(new URL('../assets/phone-tools.json',import.meta.url),'utf8')));
   assert.deepEqual(tools.filter(t=>t.annotations.readOnlyHint).map(t=>t.name).sort(),
-    ['phone_apps','phone_device','phone_display','phone_find','phone_ocr','phone_ready','phone_screen']);
+    ['phone_apps','phone_device','phone_display','phone_find','phone_ocr','phone_ready','phone_screen','phone_wait']);
   assert.match(instructions,/Never say you cannot/);
 });
 
@@ -30,7 +30,7 @@ test('single-use routing, authorization, validation and offline handling',async 
   const init=await rpc('initialize',{protocolVersion:'2025-06-18'});
   assert.equal(init.result.protocolVersion,'2025-06-18');
   assert.match(init.result.instructions,/phone_ready/);
-  assert.equal((await rpc('tools/list')).result.tools.length,18);
+  assert.equal((await rpc('tools/list')).result.tools.length,23);
   assert.equal((await call('phone_screen')).result.isError,true);
   assert.equal((await call('shell')).error.code,-32602);
   assert.equal((await call('phone_display',{cmd:'id'})).error.code,-32602);
@@ -48,8 +48,10 @@ test('single-use routing, authorization, validation and offline handling',async 
     ['phone_search',{revision:rev,id:1,text:'降噪耳机'}],['phone_back',{revision:rev}],['phone_device',{}],
     ['phone_act',{text:'7'}],['phone_query',{text:'耳机'}]
   ]) assert.equal((await call(name,data)).result.isError,true);
-  assert.equal((await call('phone_click',{revision:rev,id:240})).error.code,-32602);
-  assert.equal((await call('phone_click',{revision:rev,id:239})).result.isError,true);
+  assert.equal((await call('phone_click',{revision:rev,id:400})).error.code,-32602);
+  assert.equal((await call('phone_click',{revision:rev,id:399})).result.isError,true);
+  assert.equal((await call('phone_wait',{ms:200})).result.isError,true);
+  assert.equal((await call('phone_global',{action:'home'})).result.isError,true);
   const poll=device('poll');
   await new Promise(r=>setTimeout(r,80));
   const click=call('phone_tap',args);

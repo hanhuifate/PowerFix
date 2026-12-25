@@ -94,7 +94,7 @@ public class Smoke extends Instrumentation {
             rpc.setAccessible(true);
             JSONObject request=new JSONObject().put("id",1).put("jsonrpc","2.0").put("method","tools/list");
             JSONObject list=(JSONObject)rpc.invoke(m,request);
-            if(list.getJSONObject("result").getJSONArray("tools").length()!=18) throw new AssertionError("tool count");
+            if(list.getJSONObject("result").getJSONArray("tools").length()!=23) throw new AssertionError("tool count");
             JSONObject args=new JSONObject().put("revision",java.util.UUID.randomUUID().toString()).put("id",1);
             JSONObject params=new JSONObject().put("name","phone_shop").put("arguments",args);
             request.put("method","tools/call").put("params",params);

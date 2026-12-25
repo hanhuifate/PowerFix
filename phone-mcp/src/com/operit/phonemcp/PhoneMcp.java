@@ -141,7 +141,13 @@ final class PhoneMcp implements Closeable {
             catch (EOFException eof) { return; }
             String[] request = requestLine.split(" ");
             if (request.length!=3 || !MessageDigest.isEqual(route.getBytes(StandardCharsets.US_ASCII),
-                    request[1].getBytes(StandardCharsets.US_ASCII))) { send(s,"404 Not Found",null,false); return; }
+                    request[1].getBytes(StandardCharsets.US_ASCII))) {
+                try {
+                    send(s,"404 Not Found", new JSONObject().put("error","missing_mcp_path")
+                            .put("hint","Use the full connector URL, including the /mcp/<token> path."), false);
+                } catch (JSONException ignored) { send(s,"404 Not Found", null, false); }
+                return;
+            }
             Map<String,String> headers = new HashMap<>();
             int size=0;
             for (;;) {

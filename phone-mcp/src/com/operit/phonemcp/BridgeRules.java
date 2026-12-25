@@ -51,6 +51,36 @@ final class BridgeRules {
         return text!=null && !text.trim().isEmpty() && text.length()<=96
             && !text.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
     }
+    static boolean input(String text) {
+        return text!=null && !text.isEmpty() && text.length()<=200
+            && !text.matches("(?s).*[\\p{Cc}&&[^\\n\\t]\\p{Cf}].*");
+    }
+    static boolean meaningful(String text) {
+        if (text==null) return false;
+        String t=text.trim();
+        return !t.isEmpty() && !t.matches("[\\p{Punct}\\p{S}|｜/\\\\·•\\-_=+]+");
+    }
+    static boolean wheel(String text) {
+        return text!=null && text.replaceAll("\\s+","").matches("[0-9]{8,}");
+    }
+    static boolean risk(String text) {
+        return text!=null && java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+                .replaceAll("[\\s\\p{Z}\\p{Cf}]+","").toLowerCase(Locale.ROOT)
+                .matches("(?s).*(付费|支付|购买|付款|跳转并支付|并付费|立即购买|确认支付|pay|purchase|checkout).*");
+    }
+    static boolean chooser(String pkg) {
+        if (pkg==null) return false;
+        String p=pkg.toLowerCase(Locale.ROOT);
+        return p.equals("android") || p.contains("resolver") || p.contains("intentresolver")
+                || p.equals("com.miui.securitycenter") || p.contains("xspace") || p.contains("doubleapp");
+    }
+    static String closeLabel(String viewId, String desc) {
+        String id=viewId==null ? "" : viewId.toLowerCase(Locale.ROOT);
+        String d=desc==null ? "" : desc;
+        if (id.matches(".*(close|dismiss|cancel|iv_close|btn_close).*") || d.matches("(?i).*(关闭|close|dismiss).*"))
+            return d.trim().isEmpty() ? "关闭" : d.trim();
+        return "";
+    }
     static boolean validEndpoint(String address) {
         try {
             URI u = URI.create(address);
@@ -73,6 +103,6 @@ final class BridgeRules {
     }
     static boolean safe(String text) {
         return !java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
-                .replaceAll("[\\s\\p{Z}\\p{Cf}]+","").toLowerCase(Locale.ROOT).matches("(?s).*(结算|结账|加入购物袋|下单|免密|先用后付|货到付款|先享后付|分期付|立即付|刷脸付|立即订购|立即预订|确认预订|订金|定金|开通|buyitnow|paylater|cashondelivery|买单|立即买|马上买|立即抢|一键买|加入购物车|加购|去抢购|开通|签约|续费|扣款|付款|充值|退款|确认订单|收货|收银|汇款|借款|提现|分享|允许|清空|注销|注册|验证身份|红包|扫码|确认兑换|checkout|placeorder|ordernow|paynow|paywith|purchase|confirmorder|checkoutnow|cancelorder|removeaccount|proceedtopay|subscribe|addtocart|addtobag|subscribe|authorize|password|支付|确认付款|转账|发送|同意|授权|删除|购买|卸载|安装|密码|登录|验证码|拨号|打电话|提交|发帖|发布|send|submit|buy|delete|confirm|log ?in|sign ?in|install|grant|allow|payment|purchase|transfer).*");
+                .replaceAll("[\\s\\p{Z}\\p{Cf}]+","").toLowerCase(Locale.ROOT).matches("(?s).*(结算|结账|加入购物袋|下单|免密|先用后付|货到付款|先享后付|分期付|立即付|刷脸付|立即订购|立即预订|确认预订|订金|定金|开通|buyitnow|paylater|cashondelivery|买单|立即买|马上买|立即抢|一键买|加入购物车|加购|去抢购|开通|签约|续费|扣款|付款|付费|充值|退款|确认订单|收货|收银|汇款|借款|提现|分享|允许|清空|注销|注册|验证身份|红包|扫码|确认兑换|checkout|placeorder|ordernow|paynow|paywith|purchase|confirmorder|checkoutnow|cancelorder|removeaccount|proceedtopay|subscribe|addtocart|addtobag|subscribe|authorize|password|支付|确认付款|转账|发送|同意|授权|删除|购买|卸载|安装|密码|登录|验证码|拨号|打电话|提交|发帖|发布|send|submit|buy|delete|confirm|log ?in|sign ?in|install|grant|allow|payment|purchase|transfer).*");
     }
 }
