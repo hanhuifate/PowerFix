@@ -79,6 +79,18 @@ final class WindowOcr {
             } while(page.words.length()<120 && it.next(3));
         } finally {it.delete();}
         if(calc) calculatorDigits(api,image,page);
+        boolean payment=BridgeRules.risk(all);
+        for(int i=0;i<page.words.length();i++){
+            JSONObject row=page.words.getJSONObject(i);
+            String label=row.optString("label").replace(" ","");
+            Rect b=page.boxes.get(i);
+            if(Scope.exit(label) && b.centerY()<image.getHeight()/4
+                    && (b.centerX()<image.getWidth()/4 || b.centerX()>image.getWidth()*3/4))
+                row.put("cornerExit",true);
+            if(BridgeRules.risk(label) || (payment && !Scope.exit(label)
+                    && label.matches(".*(领取|详情|去完成|去看看|去添加|打开|跳转|奖励|立即|最高).*")))
+                row.put("risk","payment");
+        }
         return page;
     }
     // Sparse text mode sometimes misses isolated digits. Recognize individual connected

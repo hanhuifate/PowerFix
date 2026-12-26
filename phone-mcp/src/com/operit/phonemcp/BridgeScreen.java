@@ -45,10 +45,22 @@ final class BridgeScreen {
         return found;
     }
     final List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+    final List<Scope> scopes=new ArrayList<>();
     final List<Integer> orders = new ArrayList<>();
     int visited, window;
     String app;
-    boolean shopping, checkout;
+    boolean shopping, checkout, loading;
+    final JSONArray exitHints=new JSONArray();
+    boolean adWithoutClose()throws JSONException{
+        boolean ad=false;
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            String label=row.optString("label");
+            if(Scope.exit(label) && row.optBoolean("click"))return false;
+            if(label.matches("(?s).*(广告|已成功领取|秒后可领取|[0-9]+s后|领取额外奖励).*"))ad=true;
+        }
+        return ad;
+    }
     // Only forward amounts with an explicit total label, never names or shipping addresses.
     final JSONArray totals = new JSONArray();
     private static final java.util.regex.Pattern TOTAL = java.util.regex.Pattern.compile(
@@ -67,7 +79,7 @@ final class BridgeScreen {
             if(row.optBoolean("click") || row.optBoolean("search") || row.optBoolean("shop") || row.optBoolean("edit")) actionable=true;
             if(!BridgeRules.meaningful(row.optString("label")) && nodes.get(i).isClickable()) unlabeled=true;
         }
-        return !actionable || (unlabeled && rows.length()<4);
+        return !actionable || (unlabeled && (rows.length()<4 || rows.toString().matches("(?s).*(开启通知|推送通知|消息推送|选择应用|应用双开).*")));
     }
     String fingerprint() { return app + ":" + window + ":" + checkout + ":" + rows; }
     static boolean search(AccessibilityNodeInfo n) {
@@ -113,6 +125,15 @@ final class BridgeScreen {
     void release() { for (AccessibilityNodeInfo n : nodes) n.recycle(); }
 
     // Reject a touch through another control (e.g. a checkout button on a product card).
+    boolean paymentAt(int x,int y)throws JSONException{
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            if(!row.has("risk"))continue;
+            JSONArray b=row.getJSONArray("box");
+            if(x>=b.getInt(0) && y>=b.getInt(1) && x<b.getInt(2) && y<b.getInt(3))return true;
+        }
+        return false;
+    }
     boolean clearPoint(int id,int x,int y) {
         Rect bounds = new Rect();
         for(int i=0;i<nodes.size();i++) {
@@ -178,6 +199,37 @@ final class BridgeScreen {
         }
         return false;
     }
+    void markRisk(long area) throws JSONException {
+        List<Integer> sources=new ArrayList<>();
+        for(int i=0;i<rows.length();i++) if(rows.getJSONObject(i).has("risk")) sources.add(i);
+        // Only original evidence can spread. A marked parent never becomes a second source.
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            if(Scope.exit(row.optString("label")) || row.has("risk"))continue;
+            if(!(nodes.get(i).isClickable() || row.optBoolean("click") || row.optBoolean("longClick") || row.optBoolean("shop")))continue;
+            for(int k:sources) if(scopes.get(k).related(scopes.get(i),area) || adAction(k,i)){
+                row.put("risk","payment").put("riskReason","related_payment_control");
+                break;
+            }
+        }
+    }
+    // Some ad SDKs put their CTA and payment copy in separate full-window branches.
+    // Never cross a collection boundary or generalize this exception to list labels.
+    boolean adAction(int source,int action)throws JSONException{
+        Scope a=scopes.get(action),b=scopes.get(source);
+        JSONObject row=rows.getJSONObject(action);
+        boolean bar="action_bar_view".equals(row.optString("viewId"));
+        if(!bar && !row.optString("label").matches("领取额外奖励|立即领取|看详情"))return false;
+        for(Scope p=a;p!=null;p=p.parent)if(p.list)return false;
+        for(Scope p=b;p!=null;p=p.parent)if(p.list)return false;
+        if(!bar && !"领取额外奖励".equals(row.optString("label"))){
+            boolean inBar=false;
+            for(int i=0;i<rows.length();i++)if("action_bar_view".equals(rows.getJSONObject(i).optString("viewId"))
+                    && scopes.get(i).overlap(a)*2>=a.area()){inBar=true;break;}
+            if(!inBar)return false;
+        }
+        return rows.getJSONObject(source).optString("label").matches("(?s).*(支付宝|并付费|付钱|扣款|下单|1分钱|0[.]01元).*");
+    }
     void finish() throws JSONException {
         if (nodes.isEmpty()) return;
         Rect screen=new Rect();
@@ -187,32 +239,79 @@ final class BridgeScreen {
             n.getBoundsInScreen(b);
             screen.union(b);
         }
-        int area=Math.max(1, screen.width()*screen.height());
+        Scope root=scopes.get(0);
+        while(root.parent!=null)root=root.parent;
+        long area=Math.max(root.area(),Math.max(1,(long)screen.width()*screen.height()));
+        markRisk(area);
         boolean[] drop=new boolean[nodes.size()];
-        for (int i=0;i<nodes.size();i++) {
-            Rect cover=new Rect();
-            nodes.get(i).getBoundsInScreen(cover);
-            if (!nodes.get(i).isClickable() || nodes.get(i).isScrollable()
-                    || (long)cover.width()*cover.height() < (long)area*55/100) continue;
-            for (int j=0;j<i;j++) {
-                Rect inner=new Rect();
-                nodes.get(j).getBoundsInScreen(inner);
-                if (cover.contains(inner) && orders.get(i)>orders.get(j)) drop[j]=true;
+        for(int i=0;i<nodes.size();i++){
+            JSONObject row=rows.getJSONObject(i);
+            String label=row.optString("label");
+            Scope a=scopes.get(i);
+            if(label.isEmpty() || label.matches("[a-zA-Z0-9]+(_[a-zA-Z0-9]+)+")){
+                if(!label.isEmpty() && !row.has("viewId"))row.put("viewId",label);
+                String id=row.optString("viewId");
+                String semantic=BridgeRules.closeLabel(id,"");
+                for(int k=i+1;k<nodes.size() && semantic.isEmpty();k++){
+                    if(a.common(scopes.get(k))!=a)break;
+                    JSONObject child=rows.getJSONObject(k);
+                    String value=child.optString("label");
+                    if(!child.optBoolean("edit") && !value.contains("_") && BridgeRules.meaningful(value))semantic=value;
+                }
+                if(Scope.exit(semantic) && row.has("riskReason") && !BridgeRules.risk(id) && !BridgeRules.risk(String.valueOf(nodes.get(i).getContentDescription()))){
+                    boolean sameBox=false;
+                    for(int k=i+1;k<nodes.size() && a.common(scopes.get(k))==a;k++)
+                        if(Scope.exit(rows.getJSONObject(k).optString("label")) && a.overlap(scopes.get(k))==a.area())sameBox=true;
+                    if(sameBox){row.remove("risk");row.remove("riskReason");}
+                }
+                if(semantic.isEmpty() && id.endsWith("privacy_view"))semantic="隐私说明";
+                if(semantic.isEmpty() && id.endsWith("action_bar_view"))semantic="广告操作";
+                row.put("label",semantic);
+                if(!BridgeRules.safe(semantic) || BridgeRules.risk(semantic))row.put("click",false).put("longClick",false);
+                label=semantic;
+            }
+            if(label.matches(".*(已成功领取.*金币|已完成|已领取.*金币).*"))row.put("exitCandidate",true);
+            Long value=Scope.reward(label);
+            if(value!=null)row.put("rewardValue",value);
+            if(i>=2 && label.matches("[0-9]+") && ".".equals(rows.getJSONObject(i-1).optString("label"))){
+                JSONObject first=rows.getJSONObject(i-2);
+                Scope left=scopes.get(i-2),dot=scopes.get(i-1);
+                if(first.optString("label").matches("[0-9]+") && left.adjacent(dot) && dot.adjacent(a)
+                        && !nodes.get(i-2).isClickable() && !nodes.get(i-1).isClickable() && !nodes.get(i).isClickable()){
+                    first.put("label",first.getString("label")+"."+label).put("box",new JSONArray(Arrays.asList(left.l,Math.min(left.t,a.t),a.r,Math.max(left.b,a.b))));
+                    first.remove("rewardValue");
+                    first.put("click",false).put("longClick",false);
+                    drop[i-1]=drop[i]=true;
+                }
             }
         }
-        for (int i=0;i<nodes.size();i++) {
-            if (drop[i]) continue;
-            Rect a=new Rect();
-            nodes.get(i).getBoundsInScreen(a);
-            String label=rows.getJSONObject(i).optString("label");
-            for (int j=i+1;j<nodes.size();j++) {
-                if (drop[j] || label.isEmpty() || !anchors.get(i).equals(anchors.get(j)) || !label.equals(rows.getJSONObject(j).optString("label"))) continue;
-                Rect b=new Rect();
-                nodes.get(j).getBoundsInScreen(b);
-                if (Rect.intersects(a,b) && Math.abs(a.centerX()-b.centerX())<24 && Math.abs(a.centerY()-b.centerY())<24)
-                    drop[j]=true;
+        for(int i=0;i<nodes.size();i++){
+            if(drop[i])continue;
+            Scope a=scopes.get(i);
+            JSONObject row=rows.getJSONObject(i);
+            String label=row.optString("label");
+            for(int k=i+1;k<nodes.size();k++){
+                if(drop[k])continue;
+                Scope b=scopes.get(k);
+                long overlap=a.overlap(b);
+                if(overlap==0)continue;
+                JSONObject other=rows.getJSONObject(k);
+                boolean same=!label.isEmpty() && label.equals(other.optString("label"));
+                if(same && a.common(b)==a && overlap==a.area() && overlap==b.area()
+                        && row.optBoolean("click") && other.optBoolean("click")
+                        && !row.optBoolean("scroll") && !other.optBoolean("scroll")){
+                    if(other.has("risk"))row.put("risk","payment");
+                    drop[k]=true;
+                }else if(same && overlap*10>=8*Math.min(a.area(),b.area()) && (a.above(b)||b.above(a))){
+                    if(a.above(b))drop[k]=true;
+                    else{drop[i]=true;break;}
+                }else if(same && anchors.get(i).equals(anchors.get(k)))drop[k]=true;
+                else if(b.above(a) && overlap==a.area() && nodes.get(k).isClickable() && !nodes.get(k).isScrollable()
+                        && b.area()*100>=area*55){drop[i]=true;break;}
             }
         }
+        Map<String,Integer> counts=new HashMap<>();
+        List<Scope> keptScopes=new ArrayList<>();
         JSONArray keptRows=new JSONArray();
         List<AccessibilityNodeInfo> keptNodes=new ArrayList<>();
         List<String> keptAnchors=new ArrayList<>();
@@ -221,11 +320,35 @@ final class BridgeScreen {
             if (drop[i]) { nodes.get(i).recycle(); continue; }
             JSONObject row=rows.getJSONObject(i);
             row.put("id", keptNodes.size());
+            keptScopes.add(scopes.get(i));
+            if(row.optBoolean("click"))counts.merge(row.optString("label"),1,Integer::sum);
             keptRows.put(row);
             keptNodes.add(nodes.get(i));
             keptAnchors.add(anchors.get(i));
             keptOrders.add(orders.get(i));
         }
+        Map<String,Integer> ordinals=new HashMap<>();
+        for(int i=0;i<keptRows.length();i++){
+            JSONObject row=keptRows.getJSONObject(i);
+            Scope a=keptScopes.get(i);
+            if(!row.optBoolean("click"))continue;
+            String label=row.optString("label");
+            if(counts.getOrDefault(label,0)>1){
+                int index=ordinals.merge(label,1,Integer::sum);
+                row.put("parentLabel",label+" #"+index);
+            }
+            long covered=0;
+            for(int k=0;k<keptRows.length();k++){
+                Scope b=keptScopes.get(k);
+                if(k==i || !keptNodes.get(k).isClickable() || keptNodes.get(k).isScrollable())continue;
+                long overlap=a.overlap(b);
+                if(overlap>covered && b.above(a)){
+                    covered=overlap;
+                    row.put("occludedBy",k).put("coveredFraction",overlap/(double)a.area());
+                }
+            }
+        }
+        scopes.clear(); scopes.addAll(keptScopes);
         while (rows.length()>0) rows.remove(0);
         for (int i=0;i<keptRows.length();i++) rows.put(keptRows.getJSONObject(i));
         nodes.clear(); nodes.addAll(keptNodes);
@@ -234,6 +357,9 @@ final class BridgeScreen {
     }
 
     static void walk(String target, BridgeScreen screen, AccessibilityNodeInfo n, int depth) throws Exception {
+        walk(target,screen,n,depth,null);
+    }
+    private static void walk(String target,BridgeScreen screen,AccessibilityNodeInfo n,int depth,Scope parent) throws Exception {
         if (n == null) return;
         try {
             if (depth>50 || ++screen.visited>2400 || screen.nodes.size()>=400
@@ -243,8 +369,13 @@ final class BridgeScreen {
             if (!target.contentEquals(pkg)) return;
             Rect b = new Rect();
             n.getBoundsInScreen(b);
+            String view=Objects.toString(n.getViewIdResourceName(),"");
+            view=view.substring(view.lastIndexOf('/')+1);
+            Scope path=new Scope(parent,b.left,b.top,b.right,b.bottom,n.getDrawingOrder(),
+                    n.isScrollable(),view+" "+n.getClassName());
             boolean jdPage = "com.jingdong.app.mall".equals(target);
             if (jdPage) screen.jd.inspect(n,b,depth);
+            if(n.isVisibleToUser() && String.valueOf(n.getClassName()).endsWith("ProgressBar"))screen.loading=true;
             if (n.isVisibleToUser() && !b.isEmpty() && b.left>=0 && b.top>=0 && (!n.isEditable() || search(n) || n.isEnabled() || (jdPage && screen.jd.validField(n)))) {
                 CharSequence label = n.getText();
                 if (label == null || label.length()==0) label = n.getContentDescription();
@@ -257,7 +388,14 @@ final class BridgeScreen {
                 if (input && BridgeRules.privateView(field)) throw new SecurityException();
                 String text = input ? (search(n) ? "搜索框" : "输入框") : label==null ? "" : label.toString();
                 if (BridgeRules.wheel(text) && text.contains("\n")) text="";
+                if("close_view".equalsIgnoreCase(text)){
+                    if(view.isEmpty())view=text;
+                    text="关闭";
+                }
                 if (text.isEmpty()) text=BridgeRules.closeLabel(String.valueOf(n.getViewIdResourceName()), n.getContentDescription()==null ? "" : n.getContentDescription().toString());
+                if(text.matches("加载中[.…。]*|请稍候[.…。]*|Loading[.]*"))screen.loading=true;
+                if("close_view".equalsIgnoreCase(text))text="关闭";
+                if(text.isEmpty() && view.matches("action_bar_view|neo_bottom_privacy_view"))text=view;
                 screen.observeLabel(text);
                 if (n.getContentDescription()!=null) screen.observeLabel(n.getContentDescription().toString());
                 if (!text.isEmpty() || n.isClickable() || n.isScrollable() || input) {
@@ -287,14 +425,17 @@ final class BridgeScreen {
                             .put("canScrollForward",fwd).put("canScrollBackward",bak);
                     if (BridgeRules.risk(text) || BridgeRules.risk(String.valueOf(n.getContentDescription())) || (input && BridgeRules.risk(field)))
                         row.put("risk","payment");
+                    if (!view.isEmpty()) row.put("viewId",view);
+                    if (BridgeRules.risk(view)) row.put("risk","payment");
+                    screen.scopes.add(path);
                     screen.rows.put(row);
                     screen.anchors.add(anchor(n));
                     screen.nodes.add(AccessibilityNodeInfo.obtain(n));
                     screen.orders.add(Build.VERSION.SDK_INT>=24 ? n.getDrawingOrder() : screen.nodes.size());
                 }
             }
-            for (int i=0; i<n.getChildCount(); i++) walk(target,screen,n.getChild(i),depth+1);
-            if (jdPage && depth==0 && !screen.checkout) screen.jd.decorate(screen);
+            for (int i=0; i<n.getChildCount(); i++) walk(target,screen,n.getChild(i),depth+1,path);
+            if (jdPage && depth==0 && !screen.checkout) { screen.markRisk(path.area()); screen.jd.decorate(screen); }
             if (depth==0 && !jdPage) screen.finish();
         } finally { n.recycle(); }
     }

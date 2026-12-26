@@ -12,7 +12,7 @@ import java.util.concurrent.*;
 import java.util.function.*;
 import java.util.regex.*;
 
-/** Per-session, stateless Streamable HTTP. Only IPv4 loopback, POST with a secret path. */
+/** Per-session, stateless Streamable HTTP. IPv4 loopback, secret-scoped RPC and session endpoints. */
 final class PhoneMcp implements Closeable {
     interface Actions { JSONObject execute(String name, JSONObject args) throws Exception; }
     private final Context context;
@@ -25,7 +25,9 @@ final class PhoneMcp implements Closeable {
     private volatile ServerSocket listener;
     private volatile Process tunnel;
     private volatile boolean closed;
-    private volatile Socket client;
+    private final Set<Socket> clients=ConcurrentHashMap.newKeySet();
+    private final Semaphore command=new Semaphore(1);
+    private final ExecutorService readers=new ThreadPoolExecutor(0,4,30,TimeUnit.SECONDS,new SynchronousQueue<Runnable>());
     volatile String stage = "process";
     private final BlockingQueue<String> address = new ArrayBlockingQueue<>(1);
     private final BlockingQueue<Boolean> registered = new ArrayBlockingQueue<>(1);
@@ -110,13 +112,19 @@ final class PhoneMcp implements Closeable {
                 ready.accept(address.peek()+route);
             }
             if (!online && SystemClock.elapsedRealtime()>deadline) throw new IOException("connect timeout");
-            try (Socket s = listener.accept()) {
-                client = s;
-                s.setSoTimeout(4000);
-                if (live.getAsBoolean()) handle(s,live);
-            } catch (IOException | RuntimeException badRequest) {
-                if (listener.isClosed()) break;
-            } finally { client=null; }
+            try {
+                Socket incoming=listener.accept();
+                clients.add(incoming);
+                try {
+                    readers.execute(()->{
+                        try(Socket s=incoming){
+                            s.setSoTimeout(4000);
+                            if(!closed && live.getAsBoolean())handle(s,live);
+                        }catch(IOException | RuntimeException ignored){}
+                        finally{clients.remove(incoming);}
+                    });
+                }catch(RejectedExecutionException busy){clients.remove(incoming);incoming.close();}
+            }catch(IOException badRequest){if(listener.isClosed())break;}
         }
     }
 
@@ -141,7 +149,11 @@ final class PhoneMcp implements Closeable {
         byte[] path=(request.length==3 ? request[1] : "").getBytes(StandardCharsets.US_ASCII);
         boolean accepted=MessageDigest.isEqual(route.getBytes(StandardCharsets.US_ASCII),path);
         if (named!=null) accepted |= MessageDigest.isEqual(("/aat"+route).getBytes(StandardCharsets.US_ASCII),path);
-        if (!accepted) {
+        boolean status=MessageDigest.isEqual((route+"/session/status").getBytes(StandardCharsets.US_ASCII),path);
+        if(named!=null)status|=MessageDigest.isEqual(("/aat"+route+"/session/status").getBytes(StandardCharsets.US_ASCII),path);
+        boolean renew=MessageDigest.isEqual((route+"/session/keepalive").getBytes(StandardCharsets.US_ASCII),path);
+        if(named!=null)renew|=MessageDigest.isEqual(("/aat"+route+"/session/keepalive").getBytes(StandardCharsets.US_ASCII),path);
+        if (!accepted && !status && !renew) {
             send(s,"404 Not Found",new JSONObject(Collections.singletonMap("error","missing_mcp_path: use the full connector URL")));
             return;
         }
@@ -158,12 +170,18 @@ final class PhoneMcp implements Closeable {
         if (headers.containsKey("origin") && !"https://gemini.google.com".equals(headers.get("origin"))) {
             send(s,"403 Forbidden",null); return;
         }
+        if(status || renew){
+            if(!(renew?"POST":"GET").equals(request[0])){send(s,"405 Method Not Allowed",null);return;}
+            try{send(s,"200 OK",actions.execute(renew?"session_keepalive":"session_status",new JSONObject()));}
+            catch(Exception unavailable){send(s,"503 Service Unavailable",null);}
+            return;
+        }
         if (!"POST".equals(request[0])) { send(s,"405 Method Not Allowed",null); return; }
         if (!headers.getOrDefault("content-type","").toLowerCase(Locale.ROOT).split(";")[0].trim().equals("application/json")
                 || headers.containsKey("transfer-encoding")) { send(s,"400 Bad Request",null); return; }
         try {
             int count = Integer.parseInt(headers.getOrDefault("content-length","-1"));
-            if (count<2 || count>32768) throw new IllegalArgumentException();
+            if (count<2 || count>131072) throw new IllegalArgumentException();
             byte[] raw = new byte[count];
             new DataInputStream(in).readFully(raw);
             if (closed || !live.getAsBoolean() || SystemClock.elapsedRealtime()>until) return;
@@ -209,7 +227,11 @@ final class PhoneMcp implements Closeable {
                 if (!McpContract.valid(tools,name,args)) return out.put("error",new JSONObject().put("code",-32602).put("message","Invalid tool or arguments"));
                 acknowledge();
                 JSONObject result;
-                try { result=actions.execute(name,args); }
+                try {
+                    if(name.equals("session_end") || name.equals("phone_checkpoint"))result=actions.execute(name,args);
+                    else if(!command.tryAcquire())result=new JSONObject().put("error","phone_busy");
+                    else try{result=actions.execute(name,args);}finally{command.release();}
+                }
                 catch (Exception blocked) { result=new JSONObject().put("error","blocked_or_unavailable"); }
                 return out.put("result",new JSONObject().put("isError",result.has("error") || !result.optBoolean("performed",true))
                         .put("content",new JSONArray().put(new JSONObject().put("type","text").put("text",result.toString()))));
@@ -231,6 +253,7 @@ final class PhoneMcp implements Closeable {
         closed=true;
         if (tunnel!=null) tunnel.destroy();
         try { if (listener!=null) listener.close(); } catch (IOException ignored) {}
-        try { if (client!=null) client.close(); } catch (IOException ignored) {}
+        readers.shutdownNow();
+        for(Socket client:clients)try{client.close();}catch(IOException ignored){}
     }
 }

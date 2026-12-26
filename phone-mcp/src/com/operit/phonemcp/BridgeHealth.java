@@ -19,7 +19,7 @@ final class BridgeHealth {
     synchronized void initialized() { initialized=true; rotated=false; }
     synchronized void listed() { listed=true; rotated=false; }
     static boolean knownTool(String tool) {
-        return tool!=null && tool.matches("phone_(ready|find|act|query|apps|launch|open|screen|tap|click|scroll|display|search|back|device|shop|ocr|ocr_click|input|long_click|wait|global|swipe)");
+        return tool!=null && tool.matches("session_end|phone_(config|checkpoint|batch)|phone_(ready|find|act|query|apps|launch|open|screen|tap|click|scroll|display|search|back|device|shop|ocr|ocr_click|input|long_click|wait|global|swipe)");
     }
     synchronized void result(String tool, String status) {
         if (!knownTool(tool)) return;
@@ -28,6 +28,8 @@ final class BridgeHealth {
             case "ok": detail="成功"; break;
             case "stale": case "stale_target": case "stale_or_disabled":
                 detail="页面已变化，请重新读屏"; break;
+            case "payment_blocked": detail="已拦截付费或下单风险"; break;
+            case "stopped": detail="已急停，请在手机端重新连接"; break;
             case "declined": detail="手机端未批准"; break;
             case "foreground_not_confirmed": detail="未确认前台，请检查后台弹出权限"; break;
             case "manual": detail="已到需要本人操作的页面"; break;

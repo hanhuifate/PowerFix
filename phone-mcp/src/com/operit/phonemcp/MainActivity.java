@@ -80,6 +80,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0
+                && !getPreferences(0).getBoolean("noticeAsked",false)){
+            getPreferences(0).edit().putBoolean("noticeAsked",true).apply();
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},71);
+        }
         ui = new PluginUi(this);
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = ui.column(null, 0);

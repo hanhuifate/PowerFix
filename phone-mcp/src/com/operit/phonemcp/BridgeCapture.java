@@ -47,6 +47,27 @@ final class BridgeCapture {
         try { return result.get(3,TimeUnit.SECONDS); }
         finally { result.cancel(false); }
     }
+    // Never expose system-window text or coordinates. Only report fixed prompt categories.
+    static JSONArray prompt(PhoneBridgeService service,BridgeSession s,long epoch,String pkg)throws Exception{
+        AccessibilityNodeInfo n=service.getRootInActiveWindow();
+        if(n==null)throw new IOException();
+        int id=n.getWindowId();
+        try{
+            if(!pkg.equals(String.valueOf(n.getPackageName())) || n.isPassword() || n.isAccessibilityDataSensitive()
+                    || !s.live() || epoch!=s.epoch)throw new SecurityException();
+        }finally{n.recycle();}
+        Bitmap bitmap=capture(service,id);
+        try{
+            WindowOcr.Page page=WindowOcr.recognize(service,bitmap,pkg,id);
+            JSONArray hints=new JSONArray();
+            if(!s.live() || s.epoch!=epoch)throw new SecurityException();
+            for(int i=0;i<page.words.length();i++){
+                String label=page.words.getJSONObject(i).optString("label").replace(" ","");
+                if(label.matches("仅此一次|始终|取消|应用双开|双开|选择应用|允许|不允许|拒绝|稍后|Justonce|Always|Cancel|Allow|Deny"))hints.put(label);
+            }
+            return hints;
+        }finally{bitmap.recycle();}
+    }
     static WindowOcr.Page read(PhoneBridgeService service,BridgeSession s,long epoch) throws Exception {
         String app=s.ocrApp;
         if(Build.VERSION.SDK_INT<34 || app==null || !app.equals(s.target)) throw new SecurityException();
@@ -64,6 +85,16 @@ final class BridgeCapture {
         Bitmap image=capture(service,window);
         try {
             WindowOcr.Page p=WindowOcr.recognize(service,image,app,window);
+            for(int i=0;i<p.boxes.size();i++){
+                Rect box=p.boxes.get(i);
+                JSONObject word=p.words.getJSONObject(i);
+                for(int k=0;k<check.rows.length();k++){
+                    JSONObject row=check.rows.getJSONObject(k);
+                    JSONArray b=row.getJSONArray("box");
+                    if(row.has("risk") && new Rect(b.getInt(0),b.getInt(1),b.getInt(2),b.getInt(3))
+                            .contains(box.centerX(),box.centerY()))word.put("risk","payment");
+                }
+            }
             // Window-local coordinates cannot safely drive a display gesture in split/freeform mode.
             android.graphics.Rect display=service.getSystemService(android.view.WindowManager.class)
                     .getMaximumWindowMetrics().getBounds();

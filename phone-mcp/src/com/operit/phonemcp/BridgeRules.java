@@ -55,8 +55,8 @@ final class BridgeRules {
             && !text.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
     }
     static boolean input(String text) {
-        return text!=null && !text.trim().isEmpty() && text.length()<=200
-                && !text.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
+        return text!=null && !text.isEmpty() && text.length()<=200
+                && !text.matches("(?s).*[\\p{Cc}&&[^\\n\\t]].*") && !text.matches("(?s).*\\p{Cf}.*");
     }
     static boolean meaningful(String text) {
         if (text==null) return false;
@@ -69,7 +69,7 @@ final class BridgeRules {
     static boolean risk(String text) {
         return text!=null && java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
                 .replaceAll("[\\s\\p{Z}\\p{Cf}]+","").toLowerCase(Locale.ROOT)
-                .matches("(?s).*(付费|支付|购买|付款|跳转并支付|并付费|立即购买|确认支付|pay|purchase|checkout).*");
+                .matches("(?s).*(付钱|1分钱|0[.]01元|跳转至支付宝|下单|扣款|续费|充值|买单|placeorder|ordernow|付费|支付|购买|付款|跳转并支付|并付费|立即购买|确认支付|pay|purchase|checkout).*");
     }
     static boolean chooser(String pkg) {
         if (pkg==null) return false;

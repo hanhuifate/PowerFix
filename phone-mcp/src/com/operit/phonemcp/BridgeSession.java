@@ -11,6 +11,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Session shared by the phone-hosted server and the optional self-hosted relay. */
 final class BridgeSession implements Runnable {
+    final Progress progress;
     final String scope;
     final BridgeHealth health=new BridgeHealth();
     boolean restored;
@@ -20,7 +21,7 @@ final class BridgeSession implements Runnable {
         });
     }
     final java.util.SortedSet<String> apps;
-    volatile String target;
+    volatile String target,batchApp;
     boolean ocrEnabled;
     volatile String ocrApp;
     void selectOcr() {
@@ -49,6 +50,7 @@ final class BridgeSession implements Runnable {
     private volatile boolean closed;
     private volatile PhoneMcp server;
     volatile String publicUrl;
+    private boolean firstAddress=true;
     final boolean direct;
     private final Runnable timeout = () -> stop("已达 10 分钟，连接结束");
 
@@ -68,6 +70,7 @@ final class BridgeSession implements Runnable {
         this.scope = android.text.TextUtils.join(",",apps);
         this.target = apps.size()==1 ? apps.first() : null;
         this.clicks = clicks;
+        progress=new Progress(this,service);
     }
 
     void start() {
@@ -76,6 +79,7 @@ final class BridgeSession implements Runnable {
     }
     void close() {
         closed = true;
+        progress.end("done");
         synchronized (this) { notifyAll(); }
         publicUrl = null;
         main.removeCallbacks(timeout);
@@ -92,7 +96,7 @@ final class BridgeSession implements Runnable {
     }
     boolean live() { return connected() && service.unlocked(); }
     synchronized void screenChanged(boolean off) {
-        if (off) { epoch++; clearOcr(); revision = null; fingerprint = null; anchors = null; if (apps.size()>1) target = null; }
+        if (off) { progress.end("done"); clearOcr(); revision = null; fingerprint = null; anchors = null; if (apps.size()>1) target = null; }
         notifyAll();
     }
     private synchronized void awaitUnlock() throws InterruptedException {
@@ -123,7 +127,7 @@ final class BridgeSession implements Runnable {
                 byte[] buf = new byte[1024];
                 int n;
                 while ((n=in.read(buf))!=-1) {
-                    if (out.size()+n>4096) throw new IOException();
+                    if (out.size()+n>131072) throw new IOException();
                     out.write(buf,0,n);
                 }
                 return new JSONObject(out.toString("UTF-8"));
@@ -138,8 +142,8 @@ final class BridgeSession implements Runnable {
                 else relay();
             } catch (Exception failure) {
                 if (!connected()) break;
-                if (!keep || (direct && !named)) {
-                    stop(direct ? "手机隧道不可用，请检查网络和配置。" : "连接已断开，请检查网络和中转地址。");
+                if (!keep && !direct) {
+                    stop("连接已断开，请检查网络和中转地址。");
                     return;
                 }
                 screenChanged(true);
@@ -170,7 +174,9 @@ final class BridgeSession implements Runnable {
                     if (connected() && server == mcp) {
                         publicUrl = address;
                         health.connected(named && config.optBoolean("pendingChange"));
-                        service.update(named ? "手机 MCP 已上线 · 固定地址" : "手机 MCP 已上线 · 临时地址");
+                        service.update(named ? "手机 MCP 已上线 · 固定地址" : firstAddress ?
+                                "手机 MCP 已上线 · 临时地址" : "临时隧道已重连，请复制新地址并更新客户端");
+                        firstAddress=false;
                     }
                 }));
             } finally {
@@ -197,13 +203,14 @@ final class BridgeSession implements Runnable {
                     if (requestEpoch != epoch || !live()) throw new SecurityException();
                     String tool=req.getString("name");
                     JSONObject args=req.getJSONObject("arguments");
-                    if (!McpContract.valid(tools,tool,args)) throw new SecurityException();
+                    if (!tool.matches("session_(status|keepalive)") && !McpContract.valid(tools,tool,args)) throw new SecurityException();
                     result = service.execute(this,tool,args);
                 } catch (Exception error) {
                     result = new JSONObject().put("error","blocked_or_unavailable");
                 }
                 if (!connected()) break;
-                if (!live() || requestEpoch != epoch) result = new JSONObject().put("error","locked");
+                if (!live()) result = new JSONObject().put("error","locked");
+                else if(requestEpoch!=epoch && "stopped".equals(progress.state))result.put("error","stopped");
                 post("/reply", new JSONObject().put("id",req.getString("id")).put("result",result));
             }
     }
