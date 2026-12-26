@@ -145,7 +145,7 @@ final class WindowOcr {
                 : confidence>=70 && label.length()<=24 && BridgeRules.safe(label)
                     && !BridgeRules.checkout(label) && !BridgeRules.privateView(label);
         p.words.put(new JSONObject().put("id",p.boxes.size()).put("label",label.substring(0,Math.min(label.length(),64)))
-                .put("box",new JSONArray(Arrays.asList(b.left,b.top,b.right,b.bottom))).put("click",allow));
+                .put("box",new JSONArray(Arrays.asList(b.left,b.top,b.right,b.bottom))).put("click",allow).put("confidence",(int)confidence));
         p.boxes.add(b);
     }
     static Rect match(Page original,int id,Page now) throws Exception {

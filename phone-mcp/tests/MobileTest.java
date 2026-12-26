@@ -1,0 +1,41 @@
+package com.operit.phonemcp;
+import java.util.Arrays;
+public final class MobileTest {
+    static int checks;
+    static void check(boolean ok){if(!ok)throw new AssertionError("mobile #"+checks);checks++;}
+    public static void main(String[] args){
+        for(int size:new int[]{7,12,18,25})for(int ink:new int[]{0,255}){
+            int[] image=new int[96*96];Arrays.fill(image,255-ink);
+            for(int y=-size;y<=size;y++)for(int x=-size;x<=size;x++)
+                if(Math.abs(Math.abs(x)-Math.abs(y))<=1)image[(48+y)*96+48+x]=ink;
+            int[] hit=CornerX.find(image,96,96,6,28);
+            check(hit!=null && Math.abs(hit[0]-48)<=1 && Math.abs(hit[1]-48)<=1);
+        }
+        int[] plus=new int[96*96];
+        for(int i=0;i<96;i++){plus[48*96+i]=255;plus[i*96+48]=255;}
+        check(CornerX.find(plus,96,96,6,28)==null);
+        check(CornerX.find(new int[10000],100,100,5,20)==null);
+        check(ResumePolicy.trigger("已达到工具调用上限"));
+        check(ResumePolicy.trigger("还有一步 [[CONTINUE]]"));
+        check(!ResumePolicy.trigger("已达到工具调用上限 [[DONE]]"));
+        check(!ResumePolicy.trigger("已完成"));
+        check(ResumePolicy.host("com.google.android.googlequicksearchbox"));
+        check(!ResumePolicy.host("com.android.quicksearchbox"));
+        check(ResumePolicy.ready(true,false,true,false,true,0,8));
+        check(!ResumePolicy.ready(false,false,true,false,true,0,8));
+        check(!ResumePolicy.ready(true,false,false,false,true,0,8));
+        check(!ResumePolicy.ready(true,false,true,true,true,0,8));
+        check(!ResumePolicy.ready(true,false,true,false,false,0,8));
+        check(!ResumePolicy.ready(true,false,true,false,true,8,8));
+        check(ResumePolicy.ready(true,false,true,false,true,20,0));
+        check(PromptPolicy.system("com.android.permissioncontroller"));
+        check(!PromptPolicy.system("com.fake.permissioncontroller"));
+        check(PromptPolicy.permitted("不允许",true,"快手"));
+        check(PromptPolicy.consent("允许"));
+        check(!PromptPolicy.permitted("立即支付",false,"快手"));
+        check(PromptPolicy.permitted("快手(分身)",false,"快手"));
+        check(!PromptPolicy.permitted("其他应用",false,"快手"));
+        check(BridgeHealth.knownTool("phone_prompt"));
+        System.out.println(checks+" mobile continuation, system prompt and X checks passed");
+    }
+}

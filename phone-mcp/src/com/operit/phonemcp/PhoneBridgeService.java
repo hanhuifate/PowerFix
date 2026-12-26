@@ -76,6 +76,7 @@ public final class PhoneBridgeService extends AccessibilityService {
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (session==null || getPackageName().contentEquals(Objects.toString(event.getPackageName(),""))) return;
+        session.progress.resume.event(Objects.toString(event.getPackageName(),""));
         int type = event.getEventType();
         if (type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 || type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -212,7 +213,7 @@ public final class PhoneBridgeService extends AccessibilityService {
     private JSONObject diagnostics(BridgeSession s,JSONObject o)throws JSONException{
         boolean grant=Build.VERSION.SDK_INT<33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS")==0;
         Boolean popup=backgroundPopup();
-        o.put("POST_NOTIFICATIONS",grant).put("notificationsEnabled",s.progress.notice.enabled())
+        o.put("geminiResumeEnabled",s.progress.resume.enabled()).put("geminiResume",s.progress.resume.diagnostic).put("POST_NOTIFICATIONS",grant).put("notificationsEnabled",s.progress.notice.enabled())
             .put("foregroundHosted",s.progress.notice.foreground).put("backgroundPopupGranted",JSONObject.wrap(popup))
             .put("bridgeVersion",McpContract.SERVER_VERSION);
         if(!grant || !s.progress.notice.enabled())o.put("notificationHint","设置 → 手机 MCP → 通知管理 → 允许通知和 MCP 操作中渠道");
@@ -453,8 +454,7 @@ public final class PhoneBridgeService extends AccessibilityService {
             if (root==null) { seen=false; continue; }
             try {
                 String current=String.valueOf(root.getPackageName());
-                if (BridgeRules.chooser(current) || current.endsWith(".permissioncontroller")) return systemPrompt(s,epoch,out,current).put("foreground",false).put("error","system_chooser_blocked")
-                        .put("next","Ask the owner to check the system dialog. Do not repeat launch.");
+                if (BridgeRules.chooser(current) || current.endsWith(".permissioncontroller")) return systemPrompt(s,epoch,out,current).put("foreground",false).put("error","system_chooser_blocked");
                 seen=pkg.equals(current);
             }
             finally { root.recycle(); }
@@ -473,13 +473,65 @@ public final class PhoneBridgeService extends AccessibilityService {
     }
 
     private JSONObject systemPrompt(BridgeSession s,long epoch,JSONObject out,String pkg)throws JSONException{
-        if(!s.ocrEnabled || Build.VERSION.SDK_INT<34 || !s.live() || epoch!=s.epoch)return out;
-        if(!pkg.matches("android|com[.](android|google[.]android)[.](intentresolver|permissioncontroller)|com[.]miui[.](securitycenter|xspace)"))return out;
+        if(!PromptPolicy.system(pkg))return out;
         try{
-            JSONArray hints=BridgeCapture.prompt(this,s,epoch,pkg);
-            if(hints.length()>0)out.put("source","system_ocr").put("promptHints",hints).put("manual","system_prompt");
+            SystemPrompt p=SystemPrompt.scan(this,s,epoch);
+            if(p!=null){
+                p.release();
+                s.prompt=p;
+                return p.describe(out);
+            }
         }catch(Exception | LinkageError unavailable){out.put("ocrFallback","unavailable");}
-        return out;
+        return out.put("manual","system_prompt").put("next","Check this system dialog on the phone.");
+    }
+    private JSONObject promptAction(BridgeSession s,JSONObject args,long epoch)throws Exception{
+        JSONObject out=new JSONObject().put("app",s.target);
+        if(args.has("text")){
+            String text=args.getString("text").trim();
+            if(PromptPolicy.consent(text))return out.put("error","inspect_and_confirm_on_phone");
+            SystemPrompt match=SystemPrompt.scan(this,s,epoch);
+            if(match==null)return out.put("error","not_found");
+            match.release();
+            int index=match.labels.indexOf(text);
+            if(index<0)return out.put("error","not_found");
+            if(index!=match.labels.lastIndexOf(text))return out.put("error","ambiguous");
+            s.prompt=match;
+            args=new JSONObject().put("id",index).put("revision",match.revision);
+        }
+        if(!args.has("id") && !args.has("revision")){
+            systemPrompt(s,epoch,out,foreground());
+            return out.has("promptActions")?out:out.put("error","no_verified_prompt");
+        }
+        SystemPrompt saved=s.prompt;s.prompt=null;
+        int id=args.optInt("id",-1);
+        if(saved==null || id<0 || id>=saved.labels.size() || !saved.revision.equals(args.optString("revision"))
+                || SystemClock.elapsedRealtime()-saved.at>90000)return out.put("error","stale_target");
+        String label=saved.labels.get(id);
+        if(PromptPolicy.consent(label)){
+            if(!args.optBoolean("confirmOnPhone"))return out.put("error","owner_confirmation_required");
+            if(!s.progress.notice.ask())return out.put("error","declined");
+            long until=SystemClock.elapsedRealtime()+s.progress.settle;
+            while(s.live() && epoch==s.epoch && "com.android.systemui".equals(foreground())
+                    && SystemClock.elapsedRealtime()<until)waitForUi(100);
+        }else if(!approve(s,"系统弹窗"))return out.put("error","declined");
+        SystemPrompt fresh=SystemPrompt.scan(this,s,epoch);
+        try{
+            if(!saved.same(fresh) || !s.live() || epoch!=s.epoch || !saved.pkg.equals(foreground()))
+                return out.put("error","stale_target");
+            AccessibilityNodeInfo root=getRootInActiveWindow();
+            if(root==null)return out.put("error","stale_target");
+            try{if(root.getWindowId()!=saved.window)return out.put("error","stale_target");}finally{root.recycle();}
+            AccessibilityNodeInfo n=fresh.controls.get(id);
+            Rect box=fresh.boxes.get(id);
+            if(n!=null && (!n.refresh() || !n.isEnabled() || !n.isVisibleToUser() || !n.isClickable()))return out.put("error","stale_target");
+            if(!s.live() || epoch!=s.epoch)return out.put("error","stopped");
+            boolean ok=fresh.ocr?tap(s,box.centerX(),box.centerY()):n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            out.put("performed",ok).put("source",fresh.ocr?"system_ocr":"system_native");
+            if(!ok)return out.put("error","unconfirmed");
+            waitForUi(s.progress.quiet);
+            if(PromptPolicy.system(foreground()))return systemPrompt(s,epoch,out,foreground());
+            return observe(s,epoch,out);
+        }finally{if(fresh!=null)fresh.release();}
     }
 
     private Boolean backgroundPopup() {
@@ -603,7 +655,10 @@ public final class PhoneBridgeService extends AccessibilityService {
             String tool=step.getString("tool");
             JSONObject a=step.optJSONObject("args");
             if(a==null)a=new JSONObject();
-            if(!app.equals(foreground()))return out.put("error","target_not_foreground").put("screenIsLastKnown",true);
+            String current=foreground();
+            if(!app.equals(current) && !("phone_prompt".equals(tool) && PromptPolicy.system(current)))
+                return out.put("error","target_not_foreground").put("screenIsLastKnown",true);
+            if("phone_prompt".equals(tool) && app.equals(current) && step.optBoolean("optional"))continue;
             s.progress.begin(tool,epoch);
             JSONObject r;
             try { r=perform(s,tool,a,epoch); }
@@ -613,7 +668,15 @@ public final class PhoneBridgeService extends AccessibilityService {
             JSONObject page=r.optJSONObject("screen");
             if(page==null && (r.has("nodes") || r.has("manual")))page=r;
             if(page!=null)out.put("screen",page);
-            if(!app.equals(foreground()))return out.put("error","target_not_foreground").put("screenIsLastKnown",true);
+            current=foreground();
+            if(!app.equals(current)){
+                if(PromptPolicy.system(current) && !r.has("error") && r.optBoolean("performed",true)
+                        && i+1<total && "phone_prompt".equals(steps.getJSONObject((int)((i+1)%steps.length())).getString("tool"))){
+                    out.put("completed",i+1);continue;
+                }
+                if(PromptPolicy.system(current))systemPrompt(s,epoch,out,current);
+                return out.put("error",r.optString("error","target_not_foreground")).put("screenIsLastKnown",true);
+            }
             if(page!=null && page.has("manual"))return out.put("error","manual");
             if(r.has("error") || !r.optBoolean("performed",true)){
                 if(step.optBoolean("optional") && "not_found".equals(r.optString("error")))continue;
@@ -632,7 +695,13 @@ public final class PhoneBridgeService extends AccessibilityService {
         return out;
     }
 
-    private String foreground(){
+    boolean sameWindow(String pkg,int window){
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(root==null)return false;
+        try{return window==root.getWindowId() && pkg.equals(String.valueOf(root.getPackageName()));}
+        finally{root.recycle();}
+    }
+    String foreground(){
         AccessibilityNodeInfo root=getRootInActiveWindow();
         if(root==null)return "";
         try{return String.valueOf(root.getPackageName());}finally{root.recycle();}
@@ -652,9 +721,11 @@ public final class PhoneBridgeService extends AccessibilityService {
                     .put("automatic",s.auto).put("shopping",s.shop).put("ocr",s.ocrEnabled)
                     .put("allowedAppCount",s.apps.size()).put("next","Use phone_apps for authorized apps or phone_screen for an authorized screen.");
         }
+        if ("phone_prompt".equals(tool))return promptAction(s,args,epoch);
         if (!tool.matches("phone_(apps|device|open|launch)") && !ensureTarget(s,epoch))
-            return ("phone_screen".equals(tool)?systemPrompt(s,epoch,out,foreground()):out)
-                    .put("error","target_not_foreground").put("next","Bring an authorized app to the foreground and unlock the phone.");
+            return "phone_screen".equals(tool) && PromptPolicy.system(foreground())
+                    ? systemPrompt(s,epoch,out,foreground()).put("error","system_prompt")
+                    : out.put("error","target_not_foreground").put("next","Bring an authorized app to the foreground and unlock the phone.");
         out.put("app",s.target);
         if ("phone_click".equals(tool) && s.visual!=null && s.visual.revision.equals(args.optString("revision")))
             tool="phone_ocr_click";
@@ -771,6 +842,22 @@ public final class PhoneBridgeService extends AccessibilityService {
                 JSONArray hits=found.getJSONArray("matches");
                 if(click && !args.optBoolean("allowPayment"))for(int i=0;i<hits.length();i++)
                     if(hits.getJSONObject(i).has("risk"))return blocked(found);
+                if(hits.length()==0 && Scope.exit(text) && text.matches("关闭|关闭广告|[×✕✖Xx]|close")){
+                    JSONArray hints=found.getJSONObject("screen").optJSONArray("ocrExitHints");
+                    if(hints==null && "ocr".equals(found.optString("source"))){
+                        hints=new JSONArray();
+                        JSONArray words=found.getJSONObject("screen").optJSONArray("nodes");
+                        if(words!=null)for(int k=0;k<words.length();k++){
+                            JSONObject word=words.getJSONObject(k);
+                            if(word.optBoolean("cornerExit"))hints.put(new JSONObject(word.toString()).put("revision",found.getString("revision")));
+                        }
+                    }
+                    if(hints!=null && hints.length()==1){
+                        JSONObject hint=hints.getJSONObject(0);
+                        if(hint.optBoolean("click"))return perform(s,"phone_ocr_click",target(hint,hint.getInt("id")),epoch);
+                    }
+                    if(hints!=null && hints.length()>1)return found.put("error","ambiguous_exit");
+                }
                 if (hits.length()!=1) return found.put("error",hits.length()==0?"not_found":"ambiguous");
                 return perform(s,"phone_click",target(found,hits.getJSONObject(0).getInt("id")).put("allowPayment",args.optBoolean("allowPayment")),epoch);
             } catch (NoControls empty) {

@@ -23,7 +23,7 @@ final class BridgeCapture {
             return root.getWindowId();
         } finally { root.recycle(); }
     }
-    private static Bitmap capture(PhoneBridgeService service,int id) throws Exception {
+    static Bitmap capture(PhoneBridgeService service,int id) throws Exception {
         if ((service.getServiceInfo().getCapabilities() & android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT)==0)
             throw new IOException("capability");
         CompletableFuture<Bitmap> result=new CompletableFuture<>();
@@ -47,26 +47,31 @@ final class BridgeCapture {
         try { return result.get(3,TimeUnit.SECONDS); }
         finally { result.cancel(false); }
     }
-    // Never expose system-window text or coordinates. Only report fixed prompt categories.
-    static JSONArray prompt(PhoneBridgeService service,BridgeSession s,long epoch,String pkg)throws Exception{
-        AccessibilityNodeInfo n=service.getRootInActiveWindow();
-        if(n==null)throw new IOException();
-        int id=n.getWindowId();
-        try{
-            if(!pkg.equals(String.valueOf(n.getPackageName())) || n.isPassword() || n.isAccessibilityDataSensitive()
-                    || !s.live() || epoch!=s.epoch)throw new SecurityException();
-        }finally{n.recycle();}
-        Bitmap bitmap=capture(service,id);
-        try{
-            WindowOcr.Page page=WindowOcr.recognize(service,bitmap,pkg,id);
-            JSONArray hints=new JSONArray();
-            if(!s.live() || s.epoch!=epoch)throw new SecurityException();
-            for(int i=0;i<page.words.length();i++){
-                String label=page.words.getJSONObject(i).optString("label").replace(" ","");
-                if(label.matches("仅此一次|始终|取消|应用双开|双开|选择应用|允许|不允许|拒绝|稍后|Justonce|Always|Cancel|Allow|Deny"))hints.put(label);
+    static void corners(Bitmap image,WindowOcr.Page page)throws JSONException{
+        int width=image.getWidth(),height=image.getHeight(),base=Math.min(width,height);
+        int w=width/4,h=Math.min(height/4,base/2);
+        if(w<16 || h<16)return;
+        int[] pixels=new int[w*h];
+        for(int left:new int[]{0,width-w}){
+            image.getPixels(pixels,0,w,left,0,w,h);
+            for(int i=0;i<pixels.length;i++){
+                int c=pixels[i];
+                pixels[i]=(Color.red(c)*3+Color.green(c)*6+Color.blue(c))/10;
             }
-            return hints;
-        }finally{bitmap.recycle();}
+            Arrays.fill(pixels,0,Math.min(pixels.length,w*(base/24)),127);
+            int[] hit=CornerX.find(pixels,w,h,Math.max(5,base/110),base/24);
+            if(hit==null)continue;
+            int x=left+hit[0],y=hit[1],r=hit[2]+2;
+            if(y<base/24)continue;
+            boolean overlaps=false;
+            for(Rect b:page.boxes)if(b.contains(x,y)){overlaps=true;break;}
+            if(overlaps)continue;
+            Rect box=new Rect(x-r,y-r,x+r+1,y+r+1);
+            page.words.put(new JSONObject().put("label","关闭").put("id",page.boxes.size())
+                .put("click",true).put("cornerExit",true).put("source","corner_x")
+                .put("box",new JSONArray(Arrays.asList(box.left,box.top,box.right,box.bottom))));
+            page.boxes.add(box);
+        }
     }
     static WindowOcr.Page read(PhoneBridgeService service,BridgeSession s,long epoch) throws Exception {
         String app=s.ocrApp;
@@ -85,6 +90,8 @@ final class BridgeCapture {
         Bitmap image=capture(service,window);
         try {
             WindowOcr.Page p=WindowOcr.recognize(service,image,app,window);
+            if(check.adWithoutClose() || p.words.toString().matches("(?s).*(广告|已成功领取|秒后可领取|[0-9]+s后).*"))
+                corners(image,p);
             for(int i=0;i<p.boxes.size();i++){
                 Rect box=p.boxes.get(i);
                 JSONObject word=p.words.getJSONObject(i);

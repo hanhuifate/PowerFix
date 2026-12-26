@@ -56,8 +56,9 @@ final class BridgeScreen {
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.getJSONObject(i);
             String label=row.optString("label");
-            if(Scope.exit(label) && row.optBoolean("click"))return false;
-            if(label.matches("(?s).*(广告|已成功领取|秒后可领取|[0-9]+s后|领取额外奖励).*"))ad=true;
+            if(label.matches("(?i)关闭(广告)?|close|[×✕✖X]") && row.optBoolean("click"))return false;
+            if(label.matches("(?s).*(广告|已成功领取|秒后可领取|[0-9]+s后|领取额外奖励).*")
+                    || "action_bar_view".equals(row.optString("viewId")))ad=true;
         }
         return ad;
     }

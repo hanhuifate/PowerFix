@@ -30,8 +30,8 @@ test('single-use routing, authorization, validation and offline handling',async 
   const init=await rpc('initialize',{protocolVersion:'2025-06-18'});
   assert.equal(init.result.protocolVersion,'2025-06-18');
   assert.match(init.result.instructions,/phone_ready/);
-  assert.deepEqual(init.result.serverInfo,{name:'AAT',title:'AAT',version:'1.2.0'});
-  assert.equal((await rpc('tools/list')).result.tools.length,27);
+  assert.deepEqual(init.result.serverInfo,{name:'AAT',title:'AAT',version:'1.2.1'});
+  assert.equal((await rpc('tools/list')).result.tools.length,28);
   assert.equal((await call('phone_screen')).result.isError,true);
   assert.equal((await call('shell')).error.code,-32602);
   assert.equal((await call('phone_display',{cmd:'id'})).error.code,-32602);
@@ -42,13 +42,13 @@ test('single-use routing, authorization, validation and offline handling',async 
     ['phone_launch',{package:'com.demo/Bad'}],['phone_launch',{package:'foo'}],['phone_launch',{}],['phone_launch',{name:' ',package:'com.demo.one'}],['phone_launch',{name:' '}],['phone_query',{text:' ',submit:true}],['phone_act',{text:'7',id:1}],
     ['phone_search',{revision:rev,id:1,text:'test\nsubmit'}],
     ['phone_search',{revision:rev,id:1,text:'a'.repeat(97)}],
-    ['phone_batch',{steps:[{tool:'phone_batch'}]}],['phone_wait',{ms:-1}],['phone_global',{action:'power'}],['phone_input',{revision:rev,id:0,text:'a'.repeat(201)}],
+    ['phone_prompt',{id:1}],['phone_prompt',{text:'取消',revision:rev,id:0}],['phone_batch',{steps:[{tool:'phone_batch'}]}],['phone_wait',{ms:-1}],['phone_global',{action:'power'}],['phone_input',{revision:rev,id:0,text:'a'.repeat(201)}],
     ['phone_swipe',{x1:1,y1:2,x2:3,y2:-1}],['phone_long_click',{id:3}],['phone_back',{}],['phone_device',{read:'history'}]
   ]) assert.equal((await call(name,data)).error.code,-32602);
   for(const [name,data] of [
     ['phone_apps',{}],['phone_ready',{}],['phone_launch',{name:'计算器'}],['phone_launch',{package:'com.demo.shop'}],
     ['phone_search',{revision:rev,id:1,text:'降噪耳机'}],['phone_back',{revision:rev}],['phone_device',{}],
-    ['phone_input',{revision:rev,id:0,text:'a\nb\tc'}],['phone_wait',{ms:30000,returnScreen:true}],['phone_batch',{steps:[{tool:'phone_wait',args:{ms:15000}}]}],['phone_global',{action:'home'}],['phone_input',{revision:rev,id:0,text:'a'.repeat(200)}],
+    ['phone_input',{revision:rev,id:0,text:'a\nb\tc'}],['phone_prompt',{text:'取消'}],['phone_batch',{steps:[{tool:'phone_prompt',args:{text:'稍后'},optional:true}]}],['phone_wait',{ms:30000,returnScreen:true}],['phone_batch',{steps:[{tool:'phone_wait',args:{ms:15000}}]}],['phone_global',{action:'home'}],['phone_input',{revision:rev,id:0,text:'a'.repeat(200)}],
     ['phone_swipe',{x1:1,y1:2,x2:3,y2:4}],['phone_long_click',{revision:rev,id:1}],['phone_act',{text:'7'}],['phone_query',{text:'耳机'}]
   ]) assert.equal((await call(name,data)).result.isError,true);
   assert.equal((await call('phone_click',{revision:rev,id:400})).error.code,-32602);

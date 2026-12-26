@@ -19,7 +19,7 @@ final class BridgeHealth {
     synchronized void initialized() { initialized=true; rotated=false; }
     synchronized void listed() { listed=true; rotated=false; }
     static boolean knownTool(String tool) {
-        return tool!=null && tool.matches("session_end|phone_(config|checkpoint|batch)|phone_(ready|find|act|query|apps|launch|open|screen|tap|click|scroll|display|search|back|device|shop|ocr|ocr_click|input|long_click|wait|global|swipe)");
+        return tool!=null && tool.matches("session_end|phone_(config|checkpoint|batch|prompt)|phone_(ready|find|act|query|apps|launch|open|screen|tap|click|scroll|display|search|back|device|shop|ocr|ocr_click|input|long_click|wait|global|swipe)");
     }
     synchronized void result(String tool, String status) {
         if (!knownTool(tool)) return;

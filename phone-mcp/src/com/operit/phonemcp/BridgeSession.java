@@ -34,8 +34,9 @@ final class BridgeSession implements Runnable {
             if (BridgeRules.ocrEligible(pkg,label)) ocrApp=pkg;
         } catch(android.content.pm.PackageManager.NameNotFoundException missing) { }
     }
+    volatile SystemPrompt prompt;
     volatile WindowOcr.Page visual;
-    void clearOcr() { ocrApp=null; visual=null; }
+    void clearOcr() { prompt=null; ocrApp=null; visual=null; }
     volatile String fingerprint;
     volatile java.util.List<String> anchors;
     volatile String revision;

@@ -119,6 +119,17 @@ public final class MainActivity extends Activity {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
             catch (RuntimeException e) { Toast.makeText(this, "请在无障碍设置中手动开启。", Toast.LENGTH_LONG).show(); }
         });
+        android.content.SharedPreferences local=getSharedPreferences("local_resume",0);
+        Switch resume=ui.toggle(page,"Gemini 手机自动续接",local.getBoolean("enabled",false));
+        Switch reopen=ui.toggle(page,"允许返回原 Gemini 对话检查进度",local.getBoolean("reopen",false));
+        reopen.setEnabled(resume.isChecked());
+        resume.setOnCheckedChangeListener((v,on)->{
+            local.edit().putBoolean("enabled",on).apply();reopen.setEnabled(on);
+            PhoneBridgeService bridge=PhoneBridgeService.instance;
+            if(!on && bridge!=null && bridge.session!=null)bridge.session.progress.resume.reset();
+        });
+        reopen.setOnCheckedChangeListener((v,on)->local.edit().putBoolean("reopen",on).apply());
+        ui.body(page,"仅自动放行模式。核对当前 Gemini 对话后，遇工具上限或 [[CONTINUE]] 时发送「继续」。返回检查可能切换前台应用。通知栏可急停。",6);
         body = ui.column(page, 8);
         copy = ui.primary(body, "复制 MCP 连接地址", () -> copyAddress(false));
         aatCopy = ui.link(body, "仍显示旧名称？复制 AAT 专用地址", () -> copyAddress(true));
