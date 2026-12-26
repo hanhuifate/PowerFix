@@ -55,6 +55,14 @@ final class WindowOcr {
         boolean calc="com.miui.calculator".equals(app);
         Page page=new Page(app,window);
         TessBaseAPI api=engine(c,calc);
+        try {
+            return recognizeWith(api,image,page,calc);
+        } finally {
+            if (calc) api.setVariable("tessedit_char_whitelist","");
+            api.clear();
+        }
+    }
+    private static Page recognizeWith(TessBaseAPI api,Bitmap image,Page page,boolean calc) throws Exception {
         api.setPageSegMode(11);
         api.setImage(image);
         String all=api.getUTF8Text();

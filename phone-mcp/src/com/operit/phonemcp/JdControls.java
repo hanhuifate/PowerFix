@@ -101,7 +101,7 @@ final class JdControls {
             if ("product".equals(row.optString("role"))) cards++;
             if (row.optBoolean("search")) fields++;
         }
-        android.util.Log.d("PowerFixMCP","jd entry="+(entry>=0 && !duplicate)+" fields="+fields+" cards="+cards+" header="+!editor.isEmpty()+" submit="+submit+" inputs="+editCount+" candidate="+(field>=0)+" nearby="+nearSubmit(fieldBox,submitBoxes,width));
+        android.util.Log.d("PhoneMCP","jd entry="+(entry>=0 && !duplicate)+" fields="+fields+" cards="+cards+" header="+!editor.isEmpty()+" submit="+submit+" inputs="+editCount+" candidate="+(field>=0)+" nearby="+nearSubmit(fieldBox,submitBoxes,width));
 
     }
 }

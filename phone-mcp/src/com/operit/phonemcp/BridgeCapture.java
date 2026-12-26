@@ -40,7 +40,7 @@ final class BridgeCapture {
                 } catch(Exception problem) { result.completeExceptionally(problem); }
             }
             @Override public void onFailure(int code) {
-                android.util.Log.i("PowerFixMCP","ocr_capture_error="+code);
+                android.util.Log.i("PhoneMCP","ocr_capture_error="+code);
                 result.completeExceptionally(new IOException());
             }
         });

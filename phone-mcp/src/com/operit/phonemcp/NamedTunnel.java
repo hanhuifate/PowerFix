@@ -62,31 +62,63 @@ final class NamedTunnel {
     }
     static synchronized void forget(Context c) { file(c).delete(); }
 
-    static synchronized void provision(Context c) throws Exception {
+    static synchronized boolean provision(Context c) throws Exception {
         File f = incoming(c);
         if (configured(c) || f == null || !f.isFile() || f.length()>4096) throw new IOException();
         byte[] b = new byte[(int)f.length()];
         try (DataInputStream in = new DataInputStream(new FileInputStream(f))) { in.readFully(b); }
-        if (!f.delete()) throw new IOException();
-        JSONObject input = new JSONObject(new String(b,StandardCharsets.UTF_8));
+        importConfig(c,new JSONObject(new String(b,StandardCharsets.UTF_8)),false);
+        return f.delete();
+    }
+    static synchronized void importConfig(Context c,JSONObject input,boolean migrated) throws Exception {
+        if (configured(c)) throw new IOException();
         String host = input.getString("host"), id = input.getString("TunnelID");
         String tag = input.getString("AccountTag"), secret = input.getString("TunnelSecret");
         if (!BridgeRules.validHost(host) || !UUID.fromString(id).toString().equals(id)
                 || !tag.matches("[a-f0-9]{32}") || !secret.matches("[A-Za-z0-9+/]{43}=")) throw new IOException();
         JSONObject credentials = new JSONObject().put("AccountTag",tag).put("TunnelID",id).put("TunnelSecret",secret);
-        save(c,new JSONObject().put("host",host).put("credentials",credentials));
+        JSONObject saved = new JSONObject().put("host",host).put("credentials",credentials);
+        if (migrated) saved.put("pendingChange",true);
+        save(c,saved);
+        try {
+            JSONObject check=load(c);
+            if (!host.equals(check.getString("host"))
+                    || !secret.equals(check.getJSONObject("credentials").getString("TunnelSecret")))
+                throw new IOException();
+        } catch (Exception failed) { forget(c); throw failed; }
     }
     static String newKey() {
         byte[] raw = new byte[32];
         new SecureRandom().nextBytes(raw);
         return Base64.encodeToString(raw,Base64.NO_WRAP|Base64.NO_PADDING|Base64.URL_SAFE);
     }
-    static synchronized JSONObject forApp(Context c,String target) throws Exception {
-        JSONObject obj = load(c);
-        if (!target.equals(obj.optString("app"))) {
-            obj.put("app",target).put("key",newKey());
+    static synchronized void acknowledged(Context c,String key) throws Exception {
+        JSONObject obj=load(c);
+        if (key.equals(obj.optString("key")) && obj.has("pendingChange")) {
+            obj.remove("pendingChange");
             save(c,obj);
         }
+    }
+
+    static synchronized void rotate(Context c) throws Exception {
+        JSONObject obj=load(c);
+        obj.put("key",newKey()).put("pendingChange",true);
+        save(c,obj);
+    }
+
+    static synchronized JSONObject forApp(Context c,String target,boolean automatic) throws Exception {
+        JSONObject obj = load(c);
+        boolean known=obj.has("app");
+        boolean rotate=BridgeRules.rotateKey(obj.optString("app"),target,
+                obj.optBoolean("automatic",false),automatic);
+        boolean issueKey=rotate || !obj.has("key");
+        if (issueKey) {
+            obj.put("app",target).put("key",newKey());
+            if (known) obj.put("pendingChange",true);
+        }
+        boolean recordFlags=!obj.has("automatic") || obj.optBoolean("automatic")!=automatic;
+        if (recordFlags) obj.put("automatic",automatic);
+        if (issueKey || recordFlags) save(c,obj);
         return obj;
     }
 }

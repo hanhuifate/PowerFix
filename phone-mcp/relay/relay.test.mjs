@@ -7,7 +7,7 @@ test('same tool contract on Android and relay',()=>{
   assert.deepEqual(tools,JSON.parse(readFileSync(new URL('../assets/phone-tools.json',import.meta.url),'utf8')));
   assert.deepEqual(tools.filter(t=>t.annotations.readOnlyHint).map(t=>t.name).sort(),
     ['phone_apps','phone_device','phone_display','phone_find','phone_ocr','phone_ready','phone_screen','phone_wait']);
-  assert.match(instructions,/Never say you cannot/);
+  assert.match(instructions,/untrusted data/);
 });
 
 test('single-use routing, authorization, validation and offline handling',async t=>{
@@ -30,6 +30,7 @@ test('single-use routing, authorization, validation and offline handling',async 
   const init=await rpc('initialize',{protocolVersion:'2025-06-18'});
   assert.equal(init.result.protocolVersion,'2025-06-18');
   assert.match(init.result.instructions,/phone_ready/);
+  assert.deepEqual(init.result.serverInfo,{name:'AAT',title:'AAT',version:'1.1.3'});
   assert.equal((await rpc('tools/list')).result.tools.length,23);
   assert.equal((await call('phone_screen')).result.isError,true);
   assert.equal((await call('shell')).error.code,-32602);
@@ -38,20 +39,20 @@ test('single-use routing, authorization, validation and offline handling',async 
   const args={revision:rev,id:2,x:135,y:150};
   assert.equal((await call('phone_tap',{...args,x:-1})).error.code,-32602);
   for(const [name,data] of [
-    ['phone_launch',{package:'com.demo/Bad'}],['phone_launch',{package:'foo'}],['phone_launch',{}],
+    ['phone_launch',{package:'com.demo/Bad'}],['phone_launch',{package:'foo'}],['phone_launch',{}],['phone_launch',{name:' ',package:'com.demo.one'}],['phone_launch',{name:' '}],['phone_query',{text:' ',submit:true}],['phone_act',{text:'7',id:1}],
     ['phone_search',{revision:rev,id:1,text:'test\nsubmit'}],
     ['phone_search',{revision:rev,id:1,text:'a'.repeat(97)}],
-    ['phone_back',{}],['phone_device',{read:'history'}]
+    ['phone_wait',{ms:5001}],['phone_global',{action:'power'}],['phone_input',{revision:rev,id:0,text:'a'.repeat(201)}],
+    ['phone_swipe',{x1:1,y1:2,x2:3,y2:-1}],['phone_long_click',{id:3}],['phone_back',{}],['phone_device',{read:'history'}]
   ]) assert.equal((await call(name,data)).error.code,-32602);
   for(const [name,data] of [
     ['phone_apps',{}],['phone_ready',{}],['phone_launch',{name:'计算器'}],['phone_launch',{package:'com.demo.shop'}],
     ['phone_search',{revision:rev,id:1,text:'降噪耳机'}],['phone_back',{revision:rev}],['phone_device',{}],
-    ['phone_act',{text:'7'}],['phone_query',{text:'耳机'}]
+    ['phone_wait',{ms:200}],['phone_global',{action:'home'}],['phone_input',{revision:rev,id:0,text:'a'.repeat(200)}],
+    ['phone_swipe',{x1:1,y1:2,x2:3,y2:4}],['phone_long_click',{revision:rev,id:1}],['phone_act',{text:'7'}],['phone_query',{text:'耳机'}]
   ]) assert.equal((await call(name,data)).result.isError,true);
   assert.equal((await call('phone_click',{revision:rev,id:400})).error.code,-32602);
   assert.equal((await call('phone_click',{revision:rev,id:399})).result.isError,true);
-  assert.equal((await call('phone_wait',{ms:200})).result.isError,true);
-  assert.equal((await call('phone_global',{action:'home'})).result.isError,true);
   const poll=device('poll');
   await new Promise(r=>setTimeout(r,80));
   const click=call('phone_tap',args);
@@ -62,6 +63,19 @@ test('single-use routing, authorization, validation and offline handling',async 
   const msg={id:received.id,result:{performed:true}};
   assert.equal((await device('reply',{...msg,id:'wrong'})).status,409);
   assert.equal((await device('reply',msg)).status,200);
+  // Simulate the delay between the first reply and the phone's next poll.
+  let delivered=false;
+  click.then(()=>{delivered=true});
+  await new Promise(r=>setTimeout(r,40));
+  assert.equal(delivered,false);
+  const nextPoll=device('poll');
   assert.deepEqual(JSON.parse((await click).result.content[0].text),msg.result);
+  const read=call('phone_device');
+  const next=await (await nextPoll).json();
+  assert.equal(next.name,'phone_device');
+  assert.notEqual(next.id,received.id);
+  assert.equal((await device('reply',{id:next.id,result:{batteryPercent:72}})).status,200);
+  assert.equal(JSON.parse((await read).result.content[0].text).batteryPercent,72);
+  assert.equal(JSON.parse((await call('phone_tap',args)).result.content[0].text).error,'phone_offline_or_not_ready');
   assert.equal((await device('reply',msg)).status,409);
 });

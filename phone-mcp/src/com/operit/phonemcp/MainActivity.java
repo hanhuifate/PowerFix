@@ -18,8 +18,8 @@ import java.util.*;
 public final class MainActivity extends Activity {
     private PluginUi ui;
     private Switch service;
-    private Button route, operations, lifetime, app, connect, copy, credentials, bulk, prompt;
-    private TextView notice, status;
+    private Button route, operations, lifetime, app, connect, copy, aatCopy, credentials, bulk, prompt, rotate, migrate;
+    private TextView notice, status, progress;
     private LinearLayout body;
     private EditText endpoint;
     private static final String[] ROUTES = {"临时隧道", "固定域名", "自建中转"};
@@ -27,7 +27,7 @@ public final class MainActivity extends Activity {
     private static final String[] DURATION = {"10 分钟", "保持至断开", "重启解锁后恢复"};
     private int channel, access, duration;
     private String target;
-    private boolean syncing;
+    private boolean syncing, legacyAvailable;
     private AlertDialog dialog;
     private boolean direct() { return channel!=2; }
     private boolean fixed() { return channel==1; }
@@ -86,11 +86,22 @@ public final class MainActivity extends Activity {
         page.setPadding(ui.dp(16), ui.dp(18), ui.dp(16), ui.dp(24));
         scroll.addView(page);
         setContentView(scroll);
+        scroll.setBackgroundColor(ui.page);
         ui.title(page, "手机 MCP", 24, 0);
-        ui.body(page, "独立插件。让 Gemini 或其他 MCP 客户端读取并操作你授权的应用。PowerFix 可从此处接入，也可单独使用。", 6);
+        ui.body(page, "让对话助手读取和操作你选定的应用。可单独使用。",6);
+        LinearLayout guide=ui.disclosure(page,"连接与使用指南",false);
+        ui.step(guide,1,"授权","在系统无障碍中允许「手机 MCP 控制」。如无法切换应用，请允许本插件从后台弹出界面。");
+        ui.step(guide,2,"连接","首次试用可选临时隧道、逐次确认和 10 分钟。在「应用范围与高级选项」核对应用，再启动连接。");
+        ui.body(guide,"固定域名可从新版 PowerFix 导入旧配置，或将 phone-mcp-tunnel.json 放入 Android/data/com.operit.phonemcp/files 后导入。需要重启恢复时请选择「重启解锁后恢复」并允许插件后台自启动。",6);
+        ui.step(guide,3,"接入助手","复制完整地址，仅粘贴到连接器。自建中转请使用服务端提供的对话地址。");
+        ui.body(guide,"Gemini 网页版 → 设置 → 关联应用 → 添加自定义应用。需要操作时，用鼠标左键点「可执行操作」，改为「允许」。这和手机上的逐次确认互相独立。",6);
+        ui.step(guide,4,"验证","在新对话选择 @AAT，发送复制的连接测试指令。先检查 phone_device，再试打开计算器、点击 7。");
+        ui.body(guide,"旧连接提示 404 时，请重新复制完整地址并更新连接。点「立即断开」也会取消自动恢复。",6);
         status = ui.feedback(page);
+        progress=ui.feedback(page);
+        migrate=ui.link(page,"从 PowerFix 导入",this::migrate);
         service = ui.toggle(page, "手机 MCP 控制", false);
-        ui.body(page, "在系统无障碍中开启同名服务。锁屏时暂停。普通操作无需无线调试。", 0);
+        ui.body(page, "在系统无障碍中开启同名服务。锁屏时暂停屏幕操作。普通操作无需无线调试。", 0);
         service.setOnCheckedChangeListener((v, enabled) -> {
             if (syncing) return;
             refresh();
@@ -104,13 +115,21 @@ public final class MainActivity extends Activity {
             catch (RuntimeException e) { Toast.makeText(this, "请在无障碍设置中手动开启。", Toast.LENGTH_LONG).show(); }
         });
         body = ui.column(page, 8);
-        copy = ui.primary(body, "复制 Gemini 连接地址", this::copyAddress);
-        prompt = ui.link(body, "复制试用提示词", this::copyPrompt);
+        copy = ui.primary(body, "复制 MCP 连接地址", () -> copyAddress(false));
+        aatCopy = ui.link(body, "仍显示旧名称？复制 AAT 专用地址", () -> copyAddress(true));
+        prompt = ui.link(body, "复制连接测试指令", () -> {
+            String prompt="请调用 AAT 的 phone_device 一次，只报告连接是否正常、桥接版本、电量、操作模式和 OCR 状态。不要读屏或点击。";
+            try {
+                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("PowerFix",prompt));
+                Toast.makeText(this,"已复制测试指令，请发给已接入的助手。",Toast.LENGTH_SHORT).show();
+            } catch (SecurityException e) { Toast.makeText(this,"剪贴板不可用。",Toast.LENGTH_SHORT).show(); }
+        });
         route = ui.link(body,"",() -> pick("连接方式",ROUTES,channel,i -> channel=i));
         operations = ui.link(body,"",() -> pick("屏幕操作",ACCESS,access,i -> access=i));
         lifetime = ui.link(body,"",() -> pick("连接时长",fixed()?DURATION:Arrays.copyOf(DURATION,2),
                 duration,i -> duration=i));
         NamedTunnel.incoming(this);
+        ui.external(body,"后台弹出与自启动权限",this::openBackgroundAccess);
         endpoint = new EditText(this);
         endpoint.setHint("粘贴手机连接地址");
         endpoint.setTextSize(15);
@@ -124,8 +143,8 @@ public final class MainActivity extends Activity {
         LinearLayout options = ui.disclosure(body,"应用范围与高级选项",false);
         bulk = ui.link(options, "恢复默认应用范围", this::selectOrdinary);
         app = ui.link(options, "选择允许控制的应用", this::choose);
+        rotate = ui.link(options,"更换连接密钥 · 保留固定域名",this::rotateKey);
         credentials = ui.link(options,"导入独立隧道",this::configure);
-        ui.body(page, "试用时在新对话选择 PowerFix Phone Bridge，发送：先调用 phone_ready，再打开计算器点一次 7 并读屏。不要说做不到。", 12);
         loadProfile();
         body.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View v) { PhoneBridgeService.changed = change; }
@@ -140,6 +159,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        legacyAvailable = LegacyImport.available(this);
         refresh();
     }
 
@@ -166,26 +186,81 @@ public final class MainActivity extends Activity {
         operations.setText("屏幕操作　" + ACCESS[access] + (active ? "" : "  ▾"));
         lifetime.setText("连接时长　" + DURATION[duration] + (active ? "" : "  ▾"));
         for(Button choice:new Button[]{route,operations,lifetime}) choice.setEnabled(!active);
+        migrate.setVisibility(!active && !NamedTunnel.configured(this) && legacyAvailable ? View.VISIBLE : View.GONE);
+        rotate.setVisibility(named && !active && NamedTunnel.configured(this) ? View.VISIBLE : View.GONE);
         credentials.setVisibility(named && !active ? View.VISIBLE : View.GONE);
         credentials.setText(NamedTunnel.configured(this) ? "移除固定地址和隧道凭据" : "导入独立隧道");
         endpoint.setVisibility(active || local ? View.GONE : View.VISIBLE);
-        notice.setText((named ? "更改应用范围或读写权限后需更新地址。" : local ? "临时地址每次启动都会变。" : "请使用可信的 HTTPS 中转。")
-                + (keep() ? "锁屏暂停。" : "息屏断开。")
+        notice.setText((named ? "原配置覆盖升级可沿用完整地址。变更授权后请留意换址提示。" : local ? "临时地址每次启动都会变。" : "请使用可信的 HTTPS 中转。")
+                + (keep() ? (named ? "锁屏仅可查询连接状态、版本和电量。" : "锁屏暂停。") : "息屏断开。")
                 + (controls() && Build.VERSION.SDK_INT>=34 ? "控件不可用时默认用本机 OCR。" : "")
                 + (controls() ? "含加购与进入结算页，下单和付款由你完成。" : "")
                 + (active ? "断开后可修改配置。" : ""));
-        copy.setVisibility(active && s.session.publicUrl != null ? View.VISIBLE : View.GONE);
-        prompt.setVisibility(active ? View.VISIBLE : View.GONE);
+        boolean online=active && s.session.health.online();
+        boolean live=online && s.session.live();
+        copy.setVisibility(live && s.session.publicUrl != null ? View.VISIBLE : View.GONE);
+        aatCopy.setVisibility(live && s.session.named && s.session.publicUrl!=null ? View.VISIBLE : View.GONE);
+        prompt.setVisibility(live ? View.VISIBLE : View.GONE);
+        ui.show(progress,online ? s.session.health.summary(local,live) : "",ui.secondary);
         connect.setText(active ? "立即断开" : named && !NamedTunnel.configured(this) ? "导入独立隧道" : local ? "启动手机 MCP" : "连接自建中转");
-        ui.show(status, s == null ? "请先开启无障碍服务" : s.status, active ? ui.success : ui.secondary);
+        ui.show(status, s == null ? "请先开启无障碍服务" : online && !live ? "手机 MCP · 已连接，屏幕操作暂停" : s.status,
+                live ? ui.success : active ? ui.primary : ui.secondary);
         syncing = false;
+    }
+
+    private void migrate() {
+        dialog=new AlertDialog.Builder(this).setTitle("导入旧版手机 MCP 配置？")
+                .setMessage("从同签名 PowerFix 复制隧道、应用范围和连接选项，替换插件中的选择。固定域名保留，连接密钥会更换。请核对后再启动。不会复制无线调试配对或自动授权。")
+                .setNegativeButton("取消",null).setPositiveButton("导入",(d,i)->{
+                    PhoneBridgeService svc=PhoneBridgeService.instance;
+                    if (svc!=null && svc.session!=null) return;
+                    try {
+                        if (!LegacyImport.copy(this,new HashSet<>(available().values()))) {
+                            ui.show(status,"PowerFix 中没有可迁移的旧配置。",ui.secondary);
+                            return;
+                        }
+                        loadProfile();
+                        refresh();
+                        ui.show(status,NamedTunnel.configured(this) ? "已导入。请核对应用后启动，复制新地址更新连接。" : "已导入连接选项，请核对应用范围。",ui.success);
+                    } catch (Exception e) { ui.show(status,"导入失败，请确认已覆盖升级同签名 PowerFix。原配置保留。",ui.danger); }
+                }).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+
+    private void openBackgroundAccess() {
+        try {
+            startActivity(new Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter")
+                    .putExtra("extra_pkgname",getPackageName()));
+        } catch (RuntimeException missing) {
+            try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package",getPackageName(),null))); }
+            catch (RuntimeException unavailable) {
+                Toast.makeText(this,"请在系统应用管理中打开「手机 MCP」的权限设置",Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void rotateKey() {
+        dialog=new AlertDialog.Builder(this).setTitle("更换连接密钥？")
+                .setMessage("旧连接地址将失效。域名、隧道配置和应用范围保留。重新启动后，请复制完整新地址并更新客户端。")
+                .setNegativeButton("取消",null).setPositiveButton("更换",(d,i)->{
+                    PhoneBridgeService current=PhoneBridgeService.instance;
+                    if (current==null || current.session!=null || !NamedTunnel.configured(this)) return;
+                    try {
+                        NamedTunnel.rotate(this);
+                        current.update("密钥已更换，请启动后复制新地址。");
+                    } catch (Exception failed) { ui.show(status,"更换失败，请检查固定域名配置。",ui.danger); }
+                }).show();
     }
 
     private void configure() {
         if (NamedTunnel.configured(this)) {
             dialog = new AlertDialog.Builder(this).setTitle("移除手机中的隧道凭据？")
-                    .setMessage("之前的连接地址将失效。下次需重新导入，不会删除 Cloudflare 站点。")
+                    .setMessage("插件中的连接地址将失效。下次需重新导入。PowerFix 中的旧副本和 Cloudflare 站点会保留。")
                     .setNegativeButton("取消",null).setPositiveButton("移除",(d,i) -> {
+                        PhoneBridgeService current=PhoneBridgeService.instance;
+                        if (current==null || current.session!=null) return;
+                        current.disconnect("已移除插件中的固定地址");
                         NamedTunnel.forget(this);
                         refresh();
                     }).show();
@@ -193,34 +268,32 @@ public final class MainActivity extends Activity {
         }
         java.io.File f = NamedTunnel.incoming(this);
         if (f == null || !f.isFile()) {
-            ui.show(status,"请先把 phone-mcp-tunnel.json 放入本应用专属文件夹，详见说明。",ui.danger);
+            ui.show(status,"请先用电脑把本隧道的 phone-mcp-tunnel.json 放入 Android/data/com.operit.phonemcp/files，详见「连接与使用指南」。",ui.danger);
             return;
         }
         try {
-            NamedTunnel.provision(this);
+            boolean removed=NamedTunnel.provision(this);
             refresh();
-            ui.show(status,"已加密保存独立隧道。请选应用并启动。",ui.success);
-        } catch (Exception invalid) { ui.show(status,"导入失败，请重新传入独立隧道文件。",ui.danger); }
+            ui.show(status,removed ? "已加密保存独立隧道。请选应用并启动。" : "凭据已保存，请手动删除导入目录中的明文配置文件。",removed ? ui.success : ui.danger);
+        } catch (Exception invalid) { ui.show(status,"导入失败，原文件已保留，请核对隧道配置后重试。",ui.danger); }
     }
 
-    private void copyAddress() {
+    private void copyAddress(boolean aat) {
         PhoneBridgeService s = PhoneBridgeService.instance;
-        if (s == null || s.session == null || !s.session.live() || s.session.publicUrl == null) return;
-        ClipData data = ClipData.newPlainText("Phone MCP",s.session.publicUrl);
+        BridgeSession session=s==null ? null : s.session;
+        String url=session==null ? null : session.publicUrl;
+        if (url==null || !session.live() || !session.health.online()) return;
+        if (aat) {
+            if (!session.named || !url.contains("/mcp/")) return;
+            url=url.replace("/mcp/","/aat/mcp/");
+        }
+        ClipData data = ClipData.newPlainText("PowerFix MCP",url);
         PersistableBundle flags = new PersistableBundle();
         flags.putBoolean("android.content.extra.IS_SENSITIVE",true);
         data.getDescription().setExtras(flags);
         try {
             getSystemService(ClipboardManager.class).setPrimaryClip(data);
-            Toast.makeText(this,"地址含访问密钥，请仅粘贴到连接器设置。",Toast.LENGTH_LONG).show();
-        } catch (SecurityException e) { Toast.makeText(this,"剪贴板不可用。",Toast.LENGTH_SHORT).show(); }
-    }
-
-    private void copyPrompt() {
-        String text = "你已连接手机 MCP。不要说你做不到或无法操作手机。先调用 phone_ready，再打开计算器，点一次数字 7，然后读屏确认结果。如果控件缺失就调用 phone_ocr。";
-        try {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Phone MCP prompt", text));
-            Toast.makeText(this,"已复制试用提示词，可粘贴到 Gemini 对话。",Toast.LENGTH_LONG).show();
+            Toast.makeText(this,"地址含访问密钥，请仅粘贴到可信的 MCP 连接器设置。",Toast.LENGTH_LONG).show();
         } catch (SecurityException e) { Toast.makeText(this,"剪贴板不可用。",Toast.LENGTH_SHORT).show(); }
     }
 
@@ -287,6 +360,13 @@ public final class MainActivity extends Activity {
         boolean named = local && fixed();
         if (named && !NamedTunnel.configured(this)) { configure(); return; }
         if (target == null) { choose(); return; }
+        TreeSet<String> currentApps=new TreeSet<>(BridgeRules.scope(target));
+        if (currentApps.retainAll(available().values())) {
+            target=currentApps.isEmpty() ? null : android.text.TextUtils.join(",",currentApps);
+            edit();
+            ui.show(status,"已移除不可用的应用，请核对范围后再启动。",ui.secondary);
+            return;
+        }
         String url = local ? "" : endpoint.getText().toString().trim();
         if (!local && !BridgeRules.validEndpoint(url)) {
             ui.show(status, "请输入中转生成的 HTTPS 手机连接地址，勿填 Gemini 地址。", ui.danger);
@@ -299,13 +379,20 @@ public final class MainActivity extends Activity {
                         + (controls() && Build.VERSION.SDK_INT>=34 ? "\n允许按需截取目标应用窗口并在本机 OCR 识别，连接方可得到识别文字和位置。" : "")
                         + (automatic() ? "还可直接打开、搜索、点击、返回与滚动，无需你逐次确认。" : "")
                         + (controls() ? "\n屏幕操作包括加购与进入结算页，会更改购物车。下单和付款由你完成。" : "")
+                        + (named && keep() ? "\n锁屏后，持有完整地址的人仍可查询在线状态、版本和电量。" : "")
                         + (restore() ? "\n重启解锁后自动恢复上述权限。立即断开可取消。" : keep() ? "\n连接不限时，解锁后恢复。使用完请立即断开。" : "") + "\n\n" + target.replace(",","\n"))
                 .setNegativeButton("取消", null).setPositiveButton(keep() ? "保持连接" : "连接 10 分钟", (d,i) -> {
                     if(s!=PhoneBridgeService.instance || s.session!=null) return;
                     remember();
                     endpoint.setText("");
-                    s.begin(url, target, controls(), false, automatic(), keep(), named, restore());
+                    s.begin(url, target, controls(), automatic(), keep(), named, restore());
                 }).show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+
+    @Override protected void onDestroy() {
+        if (dialog!=null) dialog.dismiss();
+        if (PhoneBridgeService.changed==change) PhoneBridgeService.changed=null;
+        super.onDestroy();
     }
 }

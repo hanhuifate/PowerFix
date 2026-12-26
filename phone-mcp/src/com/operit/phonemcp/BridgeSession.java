@@ -12,6 +12,13 @@ import javax.net.ssl.HttpsURLConnection;
 /** Session shared by the phone-hosted server and the optional self-hosted relay. */
 final class BridgeSession implements Runnable {
     final String scope;
+    final BridgeHealth health=new BridgeHealth();
+    boolean restored;
+    void refreshStatus() {
+        main.post(() -> {
+            if (connected() && PhoneBridgeService.changed!=null) PhoneBridgeService.changed.run();
+        });
+    }
     final java.util.SortedSet<String> apps;
     volatile String target;
     boolean ocrEnabled;
@@ -33,7 +40,7 @@ final class BridgeSession implements Runnable {
     volatile String revision;
     volatile long epoch;
     long revisionAt;
-    final boolean clicks, adb, auto, keep, named, shop;
+    final boolean clicks, auto, keep, named, shop;
     final long started = SystemClock.elapsedRealtime();
     private final PhoneBridgeService service;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -45,7 +52,7 @@ final class BridgeSession implements Runnable {
     final boolean direct;
     private final Runnable timeout = () -> stop("已达 10 分钟，连接结束");
 
-    BridgeSession(PhoneBridgeService service, String url, String target, boolean clicks, boolean adb,
+    BridgeSession(PhoneBridgeService service, String url, String target, boolean clicks,
                   boolean auto, boolean keep, boolean named, boolean shop) {
         direct = url.isEmpty();
         this.auto = clicks && auto;
@@ -61,12 +68,11 @@ final class BridgeSession implements Runnable {
         this.scope = android.text.TextUtils.join(",",apps);
         this.target = apps.size()==1 ? apps.first() : null;
         this.clicks = clicks;
-        this.adb = adb;
     }
 
     void start() {
         if (!keep) main.postDelayed(timeout, 600_000);
-        new Thread(this, "PhoneMcpBridge").start();
+        new Thread(this, "PowerFixBridge").start();
     }
     void close() {
         closed = true;
@@ -74,7 +80,8 @@ final class BridgeSession implements Runnable {
         publicUrl = null;
         main.removeCallbacks(timeout);
         new Thread(() -> {
-            if (server != null) server.close();
+            PhoneMcp current = server;
+            if (current != null) current.close();
             HttpsURLConnection c = active;
             if (c != null) c.disconnect();
         }, "StopBridge").start();
@@ -125,7 +132,6 @@ final class BridgeSession implements Runnable {
     }
 
     @Override public void run() {
-        int retry = 1000;
         while (connected()) {
             try {
                 if (direct) host();
@@ -136,13 +142,14 @@ final class BridgeSession implements Runnable {
                     stop(direct ? "手机隧道不可用，请检查网络和配置。" : "连接已断开，请检查网络和中转地址。");
                     return;
                 }
+                screenChanged(true);
                 publicUrl = null;
+                int retry=health.disconnected()*1000;
                 main.post(() -> { if (connected()) service.update("连接中断，正在重连…"); });
                 synchronized (this) {
                     try { if (connected()) wait(retry); }
                     catch (InterruptedException done) { Thread.currentThread().interrupt(); break; }
                 }
-                retry = Math.min(30000,retry*2);
                 continue;
             }
             break;
@@ -150,22 +157,33 @@ final class BridgeSession implements Runnable {
         stop("会话已结束");
     }
     private void host() throws Exception {
+            JSONObject config;
+            synchronized (NamedTunnel.class) {
+                if (!connected()) return;
+                config=named ? NamedTunnel.forApp(service,shop ? "cart:"+scope : scope,auto) : null;
+            }
             try (PhoneMcp mcp = new PhoneMcp(service,
-                    (name,args) -> service.execute(this,name,args),named ? NamedTunnel.forApp(service,shop ? "cart:"+scope : scope) : null)) {
+                    (name,args) -> service.execute(this,name,args),config,health,this::refreshStatus)) {
                 server = mcp;
                 if (!connected()) return;
                 mcp.run(this::connected, address -> main.post(() -> {
                     if (connected() && server == mcp) {
                         publicUrl = address;
+                        health.connected(named && config.optBoolean("pendingChange"));
                         service.update(named ? "手机 MCP 已上线 · 固定地址" : "手机 MCP 已上线 · 临时地址");
                     }
                 }));
             } finally {
-                if (server!=null) android.util.Log.i("PhoneMCP","tunnel ended stage="+server.stage);
+                PhoneMcp previous=server;
+                server=null;
+                publicUrl=null;
+                if (previous!=null) android.util.Log.i("PhoneMCP","tunnel ended stage="+previous.stage);
             }
     }
     private void relay() throws Exception {
+            org.json.JSONArray tools=McpContract.tools(service);
             post("/check", new JSONObject());
+            health.connected(false);
             main.post(() -> { if (connected()) service.update(keep ? "已连接 · 锁屏暂停" : "已连接 · 息屏自动断开"); });
             while (connected()) {
                 awaitUnlock();
@@ -177,7 +195,10 @@ final class BridgeSession implements Runnable {
                 JSONObject result;
                 try {
                     if (requestEpoch != epoch || !live()) throw new SecurityException();
-                    result = service.execute(this, req.getString("name"), req.getJSONObject("arguments"));
+                    String tool=req.getString("name");
+                    JSONObject args=req.getJSONObject("arguments");
+                    if (!McpContract.valid(tools,tool,args)) throw new SecurityException();
+                    result = service.execute(this,tool,args);
                 } catch (Exception error) {
                     result = new JSONObject().put("error","blocked_or_unavailable");
                 }

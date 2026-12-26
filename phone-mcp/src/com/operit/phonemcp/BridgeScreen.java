@@ -65,9 +65,9 @@ final class BridgeScreen {
         for(int i=0;i<rows.length();i++) {
             JSONObject row=rows.getJSONObject(i);
             if(row.optBoolean("click") || row.optBoolean("search") || row.optBoolean("shop") || row.optBoolean("edit")) actionable=true;
-            if(!BridgeRules.meaningful(row.optString("label"))) unlabeled=true;
+            if(!BridgeRules.meaningful(row.optString("label")) && nodes.get(i).isClickable()) unlabeled=true;
         }
-        return !actionable || unlabeled;
+        return !actionable || (unlabeled && rows.length()<4);
     }
     String fingerprint() { return app + ":" + window + ":" + checkout + ":" + rows; }
     static boolean search(AccessibilityNodeInfo n) {
@@ -78,6 +78,21 @@ final class BridgeScreen {
     static boolean fill(AccessibilityNodeInfo n,String text) {
         return search(n) && setQuery(n,text);
     }
+    boolean hasQuery(String expected) throws JSONException {
+        if (checkout || !BridgeRules.query(expected)) return false;
+        AccessibilityNodeInfo field=null;
+        for(int i=0;i<nodes.size();i++) {
+            if (!rows.getJSONObject(i).optBoolean("search")) continue;
+            if (field!=null) return false;
+            field=nodes.get(i);
+        }
+        return field!=null && field.refresh() && field.isVisibleToUser() && field.isEnabled()
+                && field.isEditable() && !field.isPassword() && app.contentEquals(field.getPackageName())
+                && (Build.VERSION.SDK_INT<34 || !field.isAccessibilityDataSensitive())
+                && (Build.VERSION.SDK_INT<26 || !field.isShowingHintText())
+                && field.getText()!=null && expected.contentEquals(field.getText());
+    }
+
     boolean fillField(int id,AccessibilityNodeInfo n,String text) throws JSONException {
         if (!rows.getJSONObject(id).getBoolean("search")) return false;
         if (id==jd.field && jd.validField(n)) return setQuery(n,text);
@@ -120,27 +135,39 @@ final class BridgeScreen {
                 && (desc.isEmpty() || BridgeRules.shopButton(desc))
                 && !id.matches(".*(payment|pay_now|order_submit|submit_order|buy_now|confirm_order).*");
     }
+    private static boolean allowedParent(AccessibilityNodeInfo child,AccessibilityNodeInfo parent) {
+        return child.getWindowId()==parent.getWindowId() && child.getPackageName()!=null
+                && child.getPackageName().equals(parent.getPackageName()) && parent.isVisibleToUser()
+                && parent.isEnabled() && !parent.isPassword() && !parent.isEditable()
+                && (Build.VERSION.SDK_INT<34 || !parent.isAccessibilityDataSensitive())
+                && BridgeRules.safe(String.valueOf(parent.getText()))
+                && BridgeRules.safe(String.valueOf(parent.getContentDescription()))
+                && BridgeRules.safe(String.valueOf(parent.getViewIdResourceName()));
+    }
     static boolean click(AccessibilityNodeInfo node) {
-        if (node.isClickable() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        if (node.isClickable()) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         AccessibilityNodeInfo parent=node.getParent();
         int hops=0;
-        while (parent!=null && hops++<8) {
-            boolean ok=parent.isClickable() && parent.isEnabled() && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        while (parent!=null) {
+            if (++hops>8) { parent.recycle(); break; }
+            if (!allowedParent(node,parent)) { parent.recycle(); return false; }
+            if (parent.isClickable()) {
+                try { return parent.performAction(AccessibilityNodeInfo.ACTION_CLICK); }
+                finally { parent.recycle(); }
+            }
             AccessibilityNodeInfo next=parent.getParent();
             parent.recycle();
             parent=next;
-            if (ok) {
-                if (parent!=null) parent.recycle();
-                return true;
-            }
         }
         return false;
     }
     static boolean ancestorClickable(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo parent=n.getParent();
         int hops=0;
-        while (parent!=null && hops++<8) {
-            boolean click=parent.isClickable() && parent.isEnabled();
+        while (parent!=null) {
+            if (++hops>8) { parent.recycle(); break; }
+            if (!allowedParent(n,parent)) { parent.recycle(); return false; }
+            boolean click=parent.isClickable();
             AccessibilityNodeInfo next=parent.getParent();
             parent.recycle();
             parent=next;
@@ -165,11 +192,12 @@ final class BridgeScreen {
         for (int i=0;i<nodes.size();i++) {
             Rect cover=new Rect();
             nodes.get(i).getBoundsInScreen(cover);
-            if (cover.width()*cover.height() < area*55/100) continue;
+            if (!nodes.get(i).isClickable() || nodes.get(i).isScrollable()
+                    || (long)cover.width()*cover.height() < (long)area*55/100) continue;
             for (int j=0;j<i;j++) {
                 Rect inner=new Rect();
                 nodes.get(j).getBoundsInScreen(inner);
-                if (cover.contains(inner) && orders.get(i)>=orders.get(j)) drop[j]=true;
+                if (cover.contains(inner) && orders.get(i)>orders.get(j)) drop[j]=true;
             }
         }
         for (int i=0;i<nodes.size();i++) {
@@ -178,7 +206,7 @@ final class BridgeScreen {
             nodes.get(i).getBoundsInScreen(a);
             String label=rows.getJSONObject(i).optString("label");
             for (int j=i+1;j<nodes.size();j++) {
-                if (drop[j] || !label.equals(rows.getJSONObject(j).optString("label"))) continue;
+                if (drop[j] || label.isEmpty() || !anchors.get(i).equals(anchors.get(j)) || !label.equals(rows.getJSONObject(j).optString("label"))) continue;
                 Rect b=new Rect();
                 nodes.get(j).getBoundsInScreen(b);
                 if (Rect.intersects(a,b) && Math.abs(a.centerX()-b.centerX())<24 && Math.abs(a.centerY()-b.centerY())<24)
@@ -212,7 +240,7 @@ final class BridgeScreen {
                     || n.isPassword() || (Build.VERSION.SDK_INT >= 34 && n.isAccessibilityDataSensitive()))
                 throw new SecurityException();
             String pkg=String.valueOf(n.getPackageName());
-            if (!target.contentEquals(pkg) && !BridgeRules.chooser(pkg) && !BridgeRules.chooser(target)) return;
+            if (!target.contentEquals(pkg)) return;
             Rect b = new Rect();
             n.getBoundsInScreen(b);
             boolean jdPage = "com.jingdong.app.mall".equals(target);
@@ -224,9 +252,12 @@ final class BridgeScreen {
                 if (BridgeRules.privateView(String.valueOf(label)) ||
                         BridgeRules.privateView(String.valueOf(n.getContentDescription()))) throw new SecurityException();
                 boolean input = n.isEditable();
+                String hint = Build.VERSION.SDK_INT>=26 ? String.valueOf(n.getHintText()) : "";
+                String field = hint+" "+n.getContentDescription()+" "+n.getViewIdResourceName();
+                if (input && BridgeRules.privateView(field)) throw new SecurityException();
                 String text = input ? (search(n) ? "搜索框" : "输入框") : label==null ? "" : label.toString();
-                if (BridgeRules.wheel(text)) text="";
-                if (text.isEmpty()) text=BridgeRules.closeLabel(String.valueOf(n.getViewIdResourceName()), String.valueOf(n.getContentDescription()));
+                if (BridgeRules.wheel(text) && text.contains("\n")) text="";
+                if (text.isEmpty()) text=BridgeRules.closeLabel(String.valueOf(n.getViewIdResourceName()), n.getContentDescription()==null ? "" : n.getContentDescription().toString());
                 screen.observeLabel(text);
                 if (n.getContentDescription()!=null) screen.observeLabel(n.getContentDescription().toString());
                 if (!text.isEmpty() || n.isClickable() || n.isScrollable() || input) {
@@ -249,10 +280,12 @@ final class BridgeScreen {
                             .put("click",safe && clickable && BridgeRules.meaningful(text))
                             .put("shop",screen.shopping && shopButton(n))
                             .put("search",input && n.isEnabled() && search(n))
-                            .put("edit",input && n.isEnabled() && !n.isPassword())
+                            .put("edit",input && n.isEnabled() && !n.isPassword() && BridgeRules.safe(field)
+                                    && !field.matches("(?is).*(otp|passcode|credit.?card|pin.?code|cvv|security.?code|身份证|银行卡|口令|verification.?code|auth.?code).*"))
+                            .put("longClick",safe && (n.isLongClickable() || n.isClickable()) && BridgeRules.meaningful(text))
                             .put("scroll",safe && n.isScrollable())
                             .put("canScrollForward",fwd).put("canScrollBackward",bak);
-                    if (BridgeRules.risk(text) || BridgeRules.risk(String.valueOf(n.getContentDescription())))
+                    if (BridgeRules.risk(text) || BridgeRules.risk(String.valueOf(n.getContentDescription())) || (input && BridgeRules.risk(field)))
                         row.put("risk","payment");
                     screen.rows.put(row);
                     screen.anchors.add(anchor(n));
@@ -262,7 +295,7 @@ final class BridgeScreen {
             }
             for (int i=0; i<n.getChildCount(); i++) walk(target,screen,n.getChild(i),depth+1);
             if (jdPage && depth==0 && !screen.checkout) screen.jd.decorate(screen);
-            if (depth==0) screen.finish();
+            if (depth==0 && !jdPage) screen.finish();
         } finally { n.recycle(); }
     }
 }

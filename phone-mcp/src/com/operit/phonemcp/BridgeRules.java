@@ -14,6 +14,9 @@ final class BridgeRules {
         return host != null && host.length() < 254
                 && host.matches("([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}");
     }
+    static boolean rotateKey(String previous, String next, boolean oldAuto, boolean newAuto) {
+        return !previous.equals(next) || (!oldAuto && newAuto);
+    }
     static boolean allowed(String pkg) {
         return pkg != null && pkg.matches("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+")
                 && !pkg.toLowerCase(Locale.ROOT).matches(".*(powerfix|phonemcp|permissioncontroller|settings|systemui|securitycenter|packageinstaller|credential|keyguard|password|bank|wallet|pay|authenticator|inputmethod|quicksearchbox|apps\\.bard|launcher|keychain|keystore|packageinstaller|biometric|autofill|incallui|contacts|dialer|android\\.phone|android\\.mms|authmanager|lockscreen|com\\.miui\\.home).*");
@@ -52,8 +55,8 @@ final class BridgeRules {
             && !text.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
     }
     static boolean input(String text) {
-        return text!=null && !text.isEmpty() && text.length()<=200
-            && !text.matches("(?s).*[\\p{Cc}&&[^\\n\\t]\\p{Cf}].*");
+        return text!=null && !text.trim().isEmpty() && text.length()<=200
+                && !text.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
     }
     static boolean meaningful(String text) {
         if (text==null) return false;

@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">手机 MCP</string>
     <string name="service_name">手机 MCP 控制</string>
-    <string name="bridge_description">允许对话助手读取选定应用的可见文字，并按授权打开应用、搜索、点击、滚动和返回。锁屏时暂停。可在本机识别目标窗口文字。PowerFix 可将本应用作为插件接入。</string>
+    <string name="bridge_description">允许对话助手读取选定应用的可见文字，并按授权打开应用、搜索、点击、滚动和返回。锁屏时暂停屏幕操作。可在本机识别目标窗口文字。PowerFix 可将本应用作为插件接入。</string>
 </resources>
