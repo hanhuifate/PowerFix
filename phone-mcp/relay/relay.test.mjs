@@ -30,7 +30,7 @@ test('single-use routing, authorization, validation and offline handling',async 
   const init=await rpc('initialize',{protocolVersion:'2025-06-18'});
   assert.equal(init.result.protocolVersion,'2025-06-18');
   assert.match(init.result.instructions,/phone_ready/);
-  assert.deepEqual(init.result.serverInfo,{name:'AAT',title:'AAT',version:'1.2.2'});
+  assert.deepEqual(init.result.serverInfo,{name:'AAT',title:'AAT',version:'1.2.8'});
   assert.equal((await rpc('tools/list')).result.tools.length,28);
   assert.equal((await call('phone_screen')).result.isError,true);
   assert.equal((await call('shell')).error.code,-32602);

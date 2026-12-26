@@ -8,6 +8,22 @@ import java.util.*;
 
 final class BridgeScreen {
     final JSONArray rows = new JSONArray();
+    JSONArray compact() throws JSONException {
+        JSONArray result=new JSONArray();
+        for(int i=0;i<rows.length();i++) {
+            JSONObject row=rows.getJSONObject(i), copy=new JSONObject();
+            if(row.optString("label").trim().isEmpty() && !row.optBoolean("scroll")
+                    && !row.optBoolean("click") && !row.optBoolean("edit") && !row.optBoolean("longClick") && !row.optBoolean("shop") && !row.has("risk")) continue;
+            for(Iterator<String> keys=row.keys();keys.hasNext();) {
+                String key=keys.next();
+                Object value=row.get(key);
+                if(!Boolean.FALSE.equals(value)) copy.put(key,value);
+            }
+            result.put(copy);
+        }
+        return result;
+    }
+    boolean sensitiveGesture, promo;
     final JdControls jd = new JdControls();
     final TaobaoControls tb = new TaobaoControls();
     int screenW, screenH;
@@ -54,7 +70,7 @@ final class BridgeScreen {
     boolean shopping, checkout, loading;
     final JSONArray exitHints=new JSONArray();
     boolean adWithoutClose()throws JSONException{
-        boolean ad=false;
+        boolean ad=promo;
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.getJSONObject(i);
             String label=row.optString("label");
@@ -70,6 +86,9 @@ final class BridgeScreen {
             "(?:实付|合计|应付金额|到手价|total)\\s*[:：]?\\s*[¥￥$]?\\s*[0-9]{1,7}(?:\\.[0-9]{1,2})?(?![0-9])",java.util.regex.Pattern.CASE_INSENSITIVE);
     void observeLabel(String label) {
         checkout |= BridgeRules.checkout(label);
+        promo |= label.contains("免费选一件") || label.contains("免费选1件") || label.contains("免费任选一件");
+
+        sensitiveGesture |= label.matches("(?is).*(输入密码|登录验证|请输入验证码|安全验证|滑动验证|滑块验证|滑动支付|确认转账|确认扣款|滑动确认|slide to (pay|confirm)|sign in to continue).*");
         java.util.regex.Matcher m=TOTAL.matcher(label);
         if (totals.length()<6 && m.find()) totals.put(m.group());
     }

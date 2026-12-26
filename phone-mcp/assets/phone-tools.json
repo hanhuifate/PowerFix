@@ -309,7 +309,7 @@
   },
   {
     "name": "phone_scroll",
-    "description": "Scroll a scrollable node. back=false scrolls forward. Use the returned screen next.",
+    "description": "Scroll a scrollable node. Optional count 2-4 only in automatic mode. back=false scrolls forward. Use the returned screen next.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -322,6 +322,7 @@
           "minimum": 0,
           "maximum": 399
         },
+        "count": {"type":"integer","minimum":1,"maximum":4},
         "back": {
           "type": "boolean"
         }

@@ -116,7 +116,7 @@ export function createRelay(mcpKey,deviceKey) {
         case 'initialize': {
           const v=data.params?.protocolVersion;
           return ok({protocolVersion:['2025-11-25','2025-06-18','2025-03-26'].includes(v)?v:'2025-06-18',
-            capabilities:{tools:{listChanged:false}},serverInfo:{name:'AAT',title:'AAT',version:'1.2.2'},
+            capabilities:{tools:{listChanged:false}},serverInfo:{name:'AAT',title:'AAT',version:'1.2.8'},
             instructions});
         }
         case 'ping': return ok({});

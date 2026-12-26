@@ -74,10 +74,44 @@ public final class PhoneBridgeService extends AccessibilityService {
         if(session==null)getSystemService(android.app.NotificationManager.class).cancel(SessionNotice.ID);
         if (session==null) { update("未连接"); restoreConnection(); }
     }
+    private volatile int wakeDialog=-1;
+    private volatile long wakeAt;
+    private volatile long launchStart;
+    private volatile String launchTarget;
+    private String launchMode(BridgeSession s){
+        if(!s.auto || !s.clicks)return "not_automatic";
+        String saved=getSharedPreferences("bridge_panel_profile",MODE_PRIVATE).getString("launch_scope",null);
+        return saved==null?"disabled":s.scope.equals(saved)?"enabled":"scope_changed";
+    }
+    private int verifiedWake(BridgeSession s,SystemPrompt p){
+        if(!s.auto || !s.clicks || p.ocr || !p.owner || !s.live() || !s.apps.contains(s.target)
+                || !s.scope.equals(getSharedPreferences("bridge_panel_profile",MODE_PRIVATE).getString("launch_scope",null)))return -1;
+        if(!s.target.equals(launchTarget) || wakeAt<launchStart)return -1;
+        boolean focused=false;
+        if(p.window!=wakeDialog){
+            for(AccessibilityWindowInfo w:getWindows()){
+                if(w.getId()==p.window && w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION
+                        && w.isActive() && w.isFocused())focused=true;
+            }
+        }
+        boolean verified=PromptPolicy.launchWindow(wakeDialog,p.window,SystemClock.uptimeMillis()-wakeAt,p.fromBridge,p.owner,focused);
+        int id=PromptPolicy.wakeChoice(p.pkg,p.labels,verified,p.permission||p.dangerous);
+        if(id<0)return -1;
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(root==null)return -1;
+        try{return root.getWindowId()==p.window && p.pkg.contentEquals(String.valueOf(root.getPackageName())) ? id:-1;}
+        finally{root.recycle();}
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (session==null || getPackageName().contentEquals(Objects.toString(event.getPackageName(),""))) return;
         session.progress.resume.event(Objects.toString(event.getPackageName(),""));
         int type = event.getEventType();
+        if(type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && "com.miui.securitycenter".contentEquals(Objects.toString(event.getPackageName(),""))
+                && "com.miui.wakepath.ui.ConfirmStartActivity".contentEquals(Objects.toString(event.getClassName(),""))){
+            wakeAt=event.getEventTime();
+            wakeDialog=event.getWindowId();
+        }
         if (type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 || type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                 || type==AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
@@ -85,7 +119,10 @@ public final class PhoneBridgeService extends AccessibilityService {
             synchronized (uiLock) { uiPulse++; uiLock.notifyAll(); }
         }
     }
-    @Override public void onInterrupt() { disconnect("已中断"); }
+    // Interrupt cancels accessibility feedback. Only an explicit disconnect clears restore.
+    @Override public void onInterrupt() {
+        if (session!=null) session.screenChanged(true);
+    }
     @Override public boolean onUnbind(Intent intent) {
         if (instance == this) instance = null;
         end("已关闭");
@@ -213,6 +250,7 @@ public final class PhoneBridgeService extends AccessibilityService {
     private JSONObject diagnostics(BridgeSession s,JSONObject o)throws JSONException{
         boolean grant=Build.VERSION.SDK_INT<33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS")==0;
         Boolean popup=backgroundPopup();
+        if(unlocked())o.put("launchApprovalMode",launchMode(s));
         o.put("geminiResumeEnabled",s.progress.resume.enabled()).put("geminiResume",s.progress.resume.diagnostic).put("POST_NOTIFICATIONS",grant).put("notificationsEnabled",s.progress.notice.enabled())
             .put("foregroundHosted",s.progress.notice.foreground).put("backgroundPopupGranted",JSONObject.wrap(popup))
             .put("bridgeVersion",McpContract.SERVER_VERSION);
@@ -233,6 +271,7 @@ public final class PhoneBridgeService extends AccessibilityService {
         long epoch = s.epoch;
         if("session_end".equals(tool)){s.progress.end("done");return s.progress.status(false);}
         boolean active=!tool.matches("phone_(ready|device|apps|display|checkpoint|config)");
+        long started=SystemClock.elapsedRealtime();
         String status = "blocked";
         String detail = "blocked";
         try {
@@ -272,7 +311,7 @@ public final class PhoneBridgeService extends AccessibilityService {
             if(active)s.progress.finish(epoch);
             s.health.result(tool,detail);
             s.refreshStatus();
-            android.util.Log.i("PhoneMCP","tool="+tool+" result="+status);
+            android.util.Log.i("PhoneMCP","tool="+tool+" result="+status+" elapsedMs="+(SystemClock.elapsedRealtime()-started));
         }
     }
 
@@ -407,7 +446,7 @@ public final class PhoneBridgeService extends AccessibilityService {
             s.revisionAt = SystemClock.elapsedRealtime();
             s.revision = id;
             return new JSONObject().put("app",snap.app).put("revision",id)
-                    .put("nodes",snap.rows).put("ocrExitHints",snap.exitHints).put("actionsEnabled",s.clicks).put("source","native")
+                    .put("nodes",snap.compact()).put("ocrExitHints",snap.exitHints).put("actionsEnabled",s.clicks).put("source","native")
                     .put("ocrFallback",!fallback?"not_needed":s.ocrApp==null?"not_allowed":"no_safe_target");
         } finally { snap.release(); }
     }
@@ -444,6 +483,85 @@ public final class PhoneBridgeService extends AccessibilityService {
 
     // A vendor permission gate may silently abort startActivity(). Confirm the actual
     // active package without reading labels from any other window or sending a second launch.
+    private JSONObject launchDialog(BridgeSession s,long epoch,String pkg,JSONObject info,long until)throws Exception{
+        SystemPrompt p=s.prompt;
+        info.put("foreground",false).put("error","system_chooser_blocked");
+        if(p==null || !p.revision.equals(info.optString("promptRevision")) || !s.live() || epoch!=s.epoch
+                || !pkg.equals(s.target) || !p.owner || p.dangerous)return info;
+        boolean owner=p.permission;
+        for(String label:p.labels)owner|=PromptPolicy.permanent(label);
+        int wake=-1;
+        if(owner && info.optBoolean("requested")){
+            String reason=launchMode(s);
+            if("enabled".equals(reason)){
+                if(p.permission || p.dangerous)reason="sensitive_prompt";
+                else if(p.ocr)reason="ocr_only";
+                else if(PromptPolicy.wakeChoice(p.pkg,p.labels,true,false)<0)reason="unexpected_choices";
+                else {
+                    // Window content can precede TYPE_WINDOW_STATE_CHANGED on HyperOS.
+                    // Only retry observation. Never launch twice or replay a click.
+                    long deadline=Math.min(until,SystemClock.elapsedRealtime()+1600);
+                    do {
+                        if(!s.live() || epoch!=s.epoch || !pkg.equals(s.target))return info;
+                        wake=verifiedWake(s,p);
+                        if(wake>=0)break;
+                        waitForUi(100);
+                    }while(SystemClock.elapsedRealtime()<deadline);
+                    reason=wake>=0?"verified":wakeDialog<0?"activity_event_missing":
+                            wakeDialog!=p.window?(!p.fromBridge?"caller_missing":"dialog_not_focused"):"inactive_window";
+                }
+            }
+            info.put("launchCheck",reason);
+            android.util.Log.i("PhoneMCP","launchCheck="+reason);
+        }
+        if(wake>=0)owner=false;
+        if(!owner){
+            if(!s.auto || !s.clicks || p.ocr || !info.optBoolean("requested"))return info;
+            int choice=wake>=0?wake:PromptPolicy.launchChoice(p.pkg,p.app,p.labels,p.chooser);
+            if(choice<0)return info;
+            // The dialog animates after its first content event. Require two stable
+            // observations of the same native controls, never replay the action.
+            if(wake>=0)waitForUi(250);
+            SystemPrompt fresh=SystemPrompt.scan(this,s,epoch);
+            try{
+                for(int attempt=0;wake>=0 && attempt<6 && !p.same(fresh);attempt++){
+                    if(fresh==null || p.window!=fresh.window || !p.app.equals(fresh.app)
+                            || !p.pkg.equals(fresh.pkg) || !p.labels.equals(fresh.labels)
+                            || fresh.permission || fresh.dangerous || fresh.ocr || !fresh.owner
+                            || verifiedWake(s,fresh)!=choice)return info.put("launchCheck","dialog_changed");
+                    fresh.release();
+                    p=fresh;
+                    waitForUi(130);
+                    fresh=SystemPrompt.scan(this,s,epoch);
+                }
+                if(!p.same(fresh)||fresh.permission||fresh.dangerous||!fresh.owner||!s.live()
+                        || epoch!=s.epoch || !pkg.equals(s.target))return info.put("launchCheck","not_stable");
+                if(wake>=0 && verifiedWake(s,fresh)!=choice)return info.put("launchCheck","focus_lost");
+                AccessibilityNodeInfo node=fresh.controls.get(choice);
+                if(node==null||!node.refresh()||!node.isClickable()||!node.isEnabled()||!node.isVisibleToUser())return info.put("launchCheck","node_unavailable");
+                s.prompt=null;
+                wakeDialog=-1;
+                if(!node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return info.put("launchCheck","native_click_failed");
+                info.put("autoSelected",true);
+                android.util.Log.i("PhoneMCP",wake>=0?"launchChoice=verified_start":"launchChoice=ordinary");
+            }finally{if(fresh!=null)fresh.release();}
+        }else{
+            info.put("manual","owner_authorization").put("next","Wait for the owner to decide on the phone. Continue with phone_screen once the target is visible. Do not repeat launch.");
+        }
+        while(SystemClock.elapsedRealtime()<until && s.live() && epoch==s.epoch && pkg.equals(s.target)){
+            waitForUi(240);
+            if(!pkg.equals(foreground()))continue;
+            s.prompt=null;
+            JSONObject done=new JSONObject().put("app",pkg).put("requested",true).put("foreground",true)
+                    .put("autoSelected",!owner);
+            return observe(s,epoch,done);
+        }
+        if(owner && s.live() && epoch==s.epoch && pkg.equals(foreground())){
+            s.prompt=null;
+            return observe(s,epoch,new JSONObject().put("app",pkg).put("foreground",true));
+        }
+        return info;
+    }
     private JSONObject verifyLaunch(BridgeSession s,long epoch,String pkg,JSONObject out) throws Exception {
         long until=SystemClock.elapsedRealtime()+12000;
         boolean seen=false;
@@ -461,7 +579,7 @@ public final class PhoneBridgeService extends AccessibilityService {
                         String pPkg=promptPackage();
                         if (!pPkg.isEmpty()) info=systemPrompt(s,epoch,new JSONObject(out.toString()),pPkg);
                     }
-                    return info.put("foreground",false).put("error","system_chooser_blocked");
+                    return launchDialog(s,epoch,pkg,info,until);
                 }
                 seen=pkg.equals(current);
             }
@@ -470,7 +588,7 @@ public final class PhoneBridgeService extends AccessibilityService {
                 String pPkg=promptPackage();
                 if (!pPkg.isEmpty()) {
                     JSONObject info=systemPrompt(s,epoch,new JSONObject(out.toString()),pPkg);
-                    if (info.has("promptActions")) return info.put("foreground",false).put("error","system_chooser_blocked");
+                    if (info.has("promptActions")) return launchDialog(s,epoch,pkg,info,until);
                 }
                 continue;
             }
@@ -527,6 +645,7 @@ public final class PhoneBridgeService extends AccessibilityService {
         if(saved==null || id<0 || id>=saved.labels.size() || !saved.revision.equals(args.optString("revision"))
                 || SystemClock.elapsedRealtime()-saved.at>90000)return out.put("error","stale_target");
         String label=saved.labels.get(id);
+        if(PromptPolicy.permanent(label))return out.put("error","owner_authorization_on_phone");
         if(saved.permission && PromptPolicy.consent(label)){
             if(!args.optBoolean("confirmOnPhone"))return out.put("error","owner_confirmation_required");
             if(!s.progress.notice.ask())return out.put("error","declined");
@@ -583,6 +702,8 @@ public final class PhoneBridgeService extends AccessibilityService {
             BridgeScreen.walk(s.target,screen,root,0);
             if (screen.checkout || screen.nodes.isEmpty() || !s.live() || epoch!=s.epoch) return -1;
             if (swipe) {
+                if(screen.sensitiveGesture) return -1;
+                boolean vertical=Math.abs(y2-y)>=2L*Math.abs(x2-x) && Math.abs(y2-y)>=120*getResources().getDisplayMetrics().density;
                 DisplayMetrics m=getResources().getDisplayMetrics();
                 int edge=(int)(24*m.density);
                 if (!bounds.intersect(edge,edge,m.widthPixels-edge,m.heightPixels-edge)
@@ -593,7 +714,7 @@ public final class PhoneBridgeService extends AccessibilityService {
                     screen.nodes.get(i).getBoundsInScreen(box);
                     JSONObject row=screen.rows.getJSONObject(i);
                     if (box.contains(x,y) && (row.has("risk") || row.optBoolean("shop") || row.optBoolean("edit")
-                            || !BridgeRules.safe(row.optString("label")))) return -1;
+                            || (!vertical && !BridgeRules.safe(row.optString("label"))))) return -1;
                 }
             }
             return window;
@@ -831,6 +952,9 @@ public final class PhoneBridgeService extends AccessibilityService {
             s.fingerprint=null;
             s.progress.clearTarget();
             s.target = pkg;
+            launchTarget=pkg;
+            launchStart=SystemClock.uptimeMillis();
+            wakeDialog=-1;
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
                 if (launch.getComponent()==null) startActivity(launch);
@@ -891,7 +1015,39 @@ public final class PhoneBridgeService extends AccessibilityService {
                 return out.put("error","no_readable_controls").put("next","Do not tap blindly. If loading, refresh phone_screen once.");
             }
         }
+        if("phone_scroll".equals(tool) && args.optInt("count",1)>1) return multiScroll(s,args,epoch);
         return performNode(s,tool,args,epoch,null);
+    }
+
+    private JSONObject multiScroll(BridgeSession s,JSONObject args,long epoch) throws Exception {
+        int count=args.getInt("count"),id=args.getInt("id");
+        if (!s.auto || count<2 || count>4) return new JSONObject().put("error","requires_automatic_scroll");
+        if (s.anchors==null || id<0 || id>=s.anchors.size()) return new JSONObject().put("error","stale_target");
+        String key=s.anchors.get(id);
+        JSONObject result=new JSONObject();
+        long until=SystemClock.elapsedRealtime()+4500;
+        for(int i=0;i<count;i++) {
+            String before=s.fingerprint;
+            result=performNode(s,"phone_scroll",args,epoch,null);
+            if (!QueryPlan.performed(result)) return result.put("completed",i);
+            result.put("completed",i+1);
+            JSONObject page=result.optJSONObject("screen");
+            if (page==null || !"native".equals(page.optString("source")) || s.anchors==null
+                    || Objects.equals(before,s.fingerprint) || !s.live() || epoch!=s.epoch
+                    || SystemClock.elapsedRealtime()>=until || i+1==count) break;
+            id=s.anchors.indexOf(key);
+            if (id<0 || id!=s.anchors.lastIndexOf(key)) break;
+            boolean canContinue=false;
+            JSONArray rows=page.getJSONArray("nodes");
+            for(int k=0;k<rows.length();k++) {
+                JSONObject row=rows.getJSONObject(k);
+                if(row.getInt("id")==id && row.optBoolean("scroll"))
+                    canContinue=row.optBoolean(args.getBoolean("back")?"canScrollBackward":"canScrollForward");
+            }
+            if(!canContinue) break;
+            args=target(page,id).put("back",args.getBoolean("back"));
+        }
+        return result;
     }
 
     private static JSONObject target(JSONObject page,int id) throws JSONException {

@@ -150,6 +150,28 @@ final class WindowOcr {
                 .put("box",new JSONArray(Arrays.asList(b.left,b.top,b.right,b.bottom))).put("click",allow).put("confidence",(int)confidence));
         p.boxes.add(b);
     }
+    static void detectClose(Page page,Bitmap image,boolean promo) throws JSONException {
+        int w=image.getWidth(),h=image.getHeight();
+        if (!promo && !page.words.toString().contains("免费选一件")) return;
+        if ((long)w*h>6000000 || w>h) return;
+        byte[] gray=new byte[w*h];
+        int[] line=new int[w];
+        for(int y=0;y<h;y++) {
+            image.getPixels(line,0,w,0,y,w,1);
+            for(int x=0;x<w;x++) gray[y*w+x]=(byte)((Color.red(line[x])+2*Color.green(line[x])+Color.blue(line[x]))/4);
+        }
+        int[] point=CloseGlyph.find(gray,w,h);
+        if(point==null) return;
+        int x=point[0],y=point[1],r=point[2];
+        for(int i=0;i<page.boxes.size();i++) {
+            if(page.boxes.get(i).contains(x,y) && !page.words.getJSONObject(i).optString("label").matches("[xX×✕]")) return;
+        }
+        Rect box=new Rect(x-r,y-r,x+r+1,y+r+1);
+        page.boxes.clear();
+        while(page.words.length()>0) page.words.remove(page.words.length()-1);
+        add(page,"关闭活动弹窗",box,100,false);
+        page.words.getJSONObject(0).put("role","close_icon").put("cornerExit",true);
+    }
     static Rect match(Page original,int id,Page now) throws Exception {
         if (id<0 || id>=original.boxes.size() || original.window!=now.window || !original.app.equals(now.app)
                 || SystemClock.elapsedRealtime()-original.time>90000) throw new SecurityException();

@@ -17,8 +17,8 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private PluginUi ui;
-    private Switch service;
-    private Button route, operations, lifetime, app, connect, copy, aatCopy, credentials, bulk, prompt, rotate, migrate;
+    private Switch service, launchMode;
+    private Button leave, route, operations, lifetime, app, connect, copy, aatCopy, credentials, bulk, prompt, rotate, migrate;
     private TextView notice, status, progress;
     private LinearLayout body;
     private EditText endpoint;
@@ -106,14 +106,25 @@ public final class MainActivity extends Activity {
         progress=ui.feedback(page);
         migrate=ui.link(page,"从 PowerFix 导入",this::migrate);
         service = ui.toggle(page, "手机 MCP 控制", false);
-        ui.body(page, "在系统无障碍中开启同名服务。锁屏时暂停屏幕操作。普通操作无需无线调试。", 0);
+        ui.body(page, "开启后用「保留连接并退出」关闭页面。清理后台可能导致系统关闭无障碍。锁屏时暂停屏幕操作。", 0);
+        leave=ui.link(page,"保留连接并退出",this::finishAndRemoveTask);
+        if ("Xiaomi".equalsIgnoreCase(Build.MANUFACTURER) || "Redmi".equalsIgnoreCase(Build.BRAND))
+            ui.external(page,"允许后台自启动",()->{
+                try { startActivity(new Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter")); }
+                catch(RuntimeException unavailable){ openBackgroundAccess(); }
+            });
         service.setOnCheckedChangeListener((v, enabled) -> {
             if (syncing) return;
             refresh();
             if (!enabled && PhoneBridgeService.instance != null) {
-                PhoneBridgeService.instance.disconnect("已断开，已取消自动恢复");
-                PhoneBridgeService.instance.disableSelf();
-                service.setEnabled(false);
+                dialog=new AlertDialog.Builder(this).setTitle("关闭手机 MCP 控制？")
+                        .setMessage("会关闭系统无障碍并取消自动恢复。只想退出页面，请选「保留连接并退出」。")
+                        .setNegativeButton("取消",null).setPositiveButton("关闭控制",(d,i)->{
+                            PhoneBridgeService current=PhoneBridgeService.instance;
+                            if(current==null)return;
+                            current.disconnect("已断开，已取消自动恢复");
+                            current.disableSelf();
+                        }).show();
                 return;
             }
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
@@ -142,6 +153,23 @@ public final class MainActivity extends Activity {
         });
         route = ui.link(body,"",() -> pick("连接方式",ROUTES,channel,i -> channel=i));
         operations = ui.link(body,"",() -> pick("屏幕操作",ACCESS,access,i -> access=i));
+        launchMode=ui.toggle(body,"无需审批 · 应用启动",false);
+        ui.body(body,"自动放行模式下，仅处理小米系统询问手机 MCP 能否打开已选应用的弹窗。可在连接中开启。",0);
+        launchMode.setOnCheckedChangeListener((v,on)->{
+            if(syncing)return;
+            PhoneBridgeService b=PhoneBridgeService.instance;
+            BridgeSession current=b==null?null:b.session;
+            if(!on){profile().edit().remove("launch_scope").apply();return;}
+            refresh();
+            if(current==null || !current.auto || !current.clicks)return;
+            dialog=new AlertDialog.Builder(this).setTitle("允许自动确认跨应用启动？")
+                .setMessage("只对当前范围内的 "+current.apps.size()+" 个应用生效。遇到小米系统的跨应用启动提示，会自动选择「始终允许」。系统可能长期记住这个选择，关闭此模式不会撤销已允许的启动。相机、定位、通讯录、支付等不包含在内。")
+                .setNegativeButton("取消",null).setPositiveButton("开启",(d,i)->{
+                    if(b==PhoneBridgeService.instance && b.session==current && current.live())
+                        profile().edit().putString("launch_scope",current.scope).apply();
+                    refresh();
+                }).show();
+        });
         lifetime = ui.link(body,"",() -> pick("连接时长",fixed()?DURATION:Arrays.copyOf(DURATION,2),
                 duration,i -> duration=i));
         NamedTunnel.incoming(this);
@@ -179,12 +207,24 @@ public final class MainActivity extends Activity {
         refresh();
     }
 
+    private boolean controlGranted() {
+        android.content.ComponentName own=new android.content.ComponentName(this,PhoneBridgeService.class);
+        try {
+            String list=Settings.Secure.getString(getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if(list!=null) for(String entry:list.split(":"))
+                if(own.equals(android.content.ComponentName.unflattenFromString(entry)))return true;
+        } catch(SecurityException ignored) {}
+        return false;
+    }
+
     void refresh() {
         if (ui==null) return;
         syncing = true;
         PhoneBridgeService s = PhoneBridgeService.instance;
         service.setEnabled(true);
-        service.setChecked(s != null);
+        boolean waiting=s==null && controlGranted();
+        service.setChecked(s!=null || waiting);
+        leave.setVisibility(s!=null && s.session!=null ? View.VISIBLE : View.GONE);
         body.setVisibility(s == null ? View.GONE : View.VISIBLE);
         boolean active = s != null && s.session != null;
         if (active) {
@@ -199,6 +239,9 @@ public final class MainActivity extends Activity {
         boolean named = fixed();
         if(!named && restore()) duration=1;
         route.setText("连接方式　" + ROUTES[channel] + (active ? "" : "  ▾"));
+        boolean opted=active && s.session.scope.equals(profile().getString("launch_scope",null));
+        launchMode.setEnabled(active && (opted || (s.session.auto && s.session.clicks && s.session.live())));
+        launchMode.setChecked(opted);
         operations.setText("屏幕操作　" + ACCESS[access] + (active ? "" : "  ▾"));
         lifetime.setText("连接时长　" + DURATION[duration] + (active ? "" : "  ▾"));
         for(Button choice:new Button[]{route,operations,lifetime}) choice.setEnabled(!active);
@@ -219,7 +262,7 @@ public final class MainActivity extends Activity {
         prompt.setVisibility(live ? View.VISIBLE : View.GONE);
         ui.show(progress,online ? s.session.health.summary(local,live) : "",ui.secondary);
         connect.setText(active ? "立即断开" : named && !NamedTunnel.configured(this) ? "导入独立隧道" : local ? "启动手机 MCP" : "连接自建中转");
-        ui.show(status, s == null ? "请先开启无障碍服务" : online && !live ? "手机 MCP · 已连接，屏幕操作暂停" : s.status,
+        ui.show(status, s == null ? (waiting ? "无障碍已授权，等待系统连接。请检查后台自启动。" : "请开启「手机 MCP 控制」，原连接配置会保留。") : online && !live ? "手机 MCP · 已连接，屏幕操作暂停" : s.status,
                 live ? ui.success : active ? ui.primary : ui.secondary);
         syncing = false;
     }

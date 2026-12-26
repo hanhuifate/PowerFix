@@ -90,7 +90,10 @@ final class BridgeCapture {
         Bitmap image=capture(service,window);
         try {
             WindowOcr.Page p=WindowOcr.recognize(service,image,app,window);
-            if(check.adWithoutClose() || p.words.toString().matches("(?s).*(广告|已成功领取|秒后可领取|[0-9]+s后).*"))
+            if(("com.smile.gifmaker".equals(app)||"com.kuaishou.nebula".equals(app))
+                    && (check.promo || p.words.toString().contains("免费选一件")))
+                WindowOcr.detectClose(p,image,check.promo);
+            else if(check.adWithoutClose() || p.words.toString().matches("(?s).*(广告|已成功领取|秒后可领取|[0-9]+s后).*"))
                 corners(image,p);
             for(int i=0;i<p.boxes.size();i++){
                 Rect box=p.boxes.get(i);

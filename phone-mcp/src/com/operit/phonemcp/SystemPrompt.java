@@ -21,7 +21,7 @@ final class SystemPrompt {
     private final ArrayList<Rect> rawBoxes=new ArrayList<>();
     private final ArrayList<AccessibilityNodeInfo> rawControls=new ArrayList<>();
     int visited;
-    boolean owner,chooser,dangerous,ocr;
+    boolean owner,chooser,dangerous,ocr,fromBridge;
     int identity;
     SystemPrompt(String pkg,String app,int window){
         this.pkg=pkg;this.app=app;this.window=window;permission=pkg.endsWith(".permissioncontroller");
@@ -36,6 +36,8 @@ final class SystemPrompt {
         String label=text==null?"":text.trim();
         if(label.isEmpty())return;
         identity=31*identity+label.hashCode();
+        String compact=label.replace(" ","").replace("　","");
+        if(compact.contains("手机MCP") || compact.contains("手機MCP") || compact.contains("com.operit.phonemcp"))fromBridge=true;
         if(PromptPolicy.isDangerousText(label))dangerous=true;
         if(PromptPolicy.isPermissionText(label))permission=true;
         if(!app.isEmpty()){
@@ -160,7 +162,7 @@ final class SystemPrompt {
         JSONArray actions=new JSONArray();
         for(int i=0;i<labels.size();i++){
             String l=labels.get(i);
-            actions.put(new JSONObject().put("id",i).put("label",l).put("confirmOnPhone",permission && PromptPolicy.consent(l)));
+            actions.put(new JSONObject().put("id",i).put("label",l).put("confirmOnPhone",PromptPolicy.permanent(l) || (permission && PromptPolicy.consent(l))));
         }
         return out.put("source",ocr?"system_ocr":"system_native").put("promptHints",new JSONArray(labels))
                 .put("promptRevision",revision).put("promptActions",actions)
