@@ -51,9 +51,11 @@ final class Scope {
         if(area()>0 && overlap(action)*10>=9*Math.max(area(),action.area()))return true;
         Scope c=common(action);
         if(c==null || c.list)return false;
-        if(c==action || c==this)return true;
         for(Scope p=this;p!=c;p=p.parent)if(p.list)return false;
         for(Scope p=action;p!=c;p=p.parent)if(p.list)return false;
+        if(c==this)return true;
+        if(c==action)return action.panel || (action.parent!=null && action.area()>0
+                && action.area()*100<=screenArea*45 && depth-c.depth<=5);
         return c.panel || (c.parent!=null && c.area()>0 && c.area()*100<=screenArea*38
                 && depth-c.depth<=5 && action.depth-c.depth<=5);
     }

@@ -29,12 +29,21 @@ public final class MobileTest {
         check(!ResumePolicy.ready(true,false,true,false,true,8,8));
         check(ResumePolicy.ready(true,false,true,false,true,20,0));
         check(PromptPolicy.system("com.android.permissioncontroller"));
+        check(PromptPolicy.system("com.miui.securitycenter"));
+        check(PromptPolicy.system("com.lbe.security.miui"));
         check(!PromptPolicy.system("com.fake.permissioncontroller"));
         check(PromptPolicy.permitted("不允许",true,"快手"));
         check(PromptPolicy.consent("允许"));
         check(!PromptPolicy.permitted("立即支付",false,"快手"));
         check(PromptPolicy.permitted("快手(分身)",false,"快手"));
+        check(PromptPolicy.permitted("淘宝（双开）",false,"淘宝"));
+        check(PromptPolicy.permitted("打开",false,"淘宝"));
+        check(PromptPolicy.permitted("允许",false,true,"淘宝"));
+        check(!PromptPolicy.permitted("允许",false,false,"淘宝"));
         check(!PromptPolicy.permitted("其他应用",false,"快手"));
+        check(PromptPolicy.isPermissionText("允许淘宝访问您的位置信息吗？"));
+        check(!PromptPolicy.isPermissionText("是否允许打开淘宝？"));
+        check(PromptPolicy.isLaunchText("是否允许手机 MCP 打开淘宝？"));
         check(BridgeHealth.knownTool("phone_prompt"));
         System.out.println(checks+" mobile continuation, system prompt and X checks passed");
     }

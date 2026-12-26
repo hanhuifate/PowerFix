@@ -30,6 +30,12 @@ public final class ScopeTest {
         Scope feed=new Scope(list,852,2009,1039,2102,13,false,"");
         Scope chest=new Scope(root,836,2036,1044,2210,2,false,"");
         check(chest.above(feed) && !feed.above(chest) && chest.overlap(feed)==187*66);
+        Scope homeRoot=new Scope(root,0,0,1080,2400,1,false,"homepage_root_layout");
+        Scope homeList=new Scope(homeRoot,0,300,1080,2200,1,true,"RecyclerView");
+        Scope feedPay=new Scope(homeList,40,900,500,1100,1,false,"recharge_btn");
+        check(!feedPay.related(homeRoot,root.area()));
+        Scope directRecharge=new Scope(homeRoot,800,320,1000,480,2,false,"recharge_icon");
+        check(!directRecharge.related(homeRoot,root.area()));
         check(Scope.reward("02:10 478金币")==478L);
         check(Scope.reward("1000+金币")==1000L);
         check(Scope.reward("最高720")==720L);

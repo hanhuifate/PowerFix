@@ -66,8 +66,10 @@ final class WindowOcr {
         api.setPageSegMode(11);
         api.setImage(image);
         String all=api.getUTF8Text();
+        String normalizedAll=BridgeRules.withoutSales(all);
         if (all==null || BridgeRules.privateView(all) || BridgeRules.checkout(all)
-                || all.matches("(?is).*(密码|验证码|收货地址|付款|银行卡|账号登录|短信验证|password|verification code|payment).*"))
+                || BridgeRules.privateView(normalizedAll) || BridgeRules.checkout(normalizedAll)
+                || normalizedAll.matches("(?is).*(密码|验证码|收货地址|立即付款|确认付款|去付款|请他人付款|银行卡|账号登录|短信验证|password|verificationcode|payment).*"))
             throw new SecurityException();
         ResultIterator it=api.getResultIterator();
         if(it!=null) try {

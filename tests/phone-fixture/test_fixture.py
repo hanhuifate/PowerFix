@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as d:
     (w/'AndroidManifest.xml').write_text(manifest,'utf8')
     run(tools/'aapt2.exe','link','-I',android,'--manifest',w/'AndroidManifest.xml','--custom-package','com.operit.powerfix','--java',w,'-o',w/'app.apk',w/'r.zip')
     files=[root/'src/com/operit/powerfix'/(x+'.java') for x in ('UpdateRules','UpdateProvider','GithubUpdate','ContactPicker','ContactPrompt','PowerFixUi')]
-    files += [root/'phone-mcp/src/com/operit/phonemcp'/(x+'.java') for x in ('WindowOcr','NamedTunnel','JdControls','BridgeScreen','BridgeRules','PhoneMcp','McpContract')]
+    files += [root/'phone-mcp/src/com/operit/phonemcp'/(x+'.java') for x in ('WindowOcr','NamedTunnel','JdControls','TaobaoControls','BridgeScreen','BridgeRules','PhoneMcp','McpContract')]
     with zipfile.ZipFile(root/'third_party/tesseract4android-4.9.0.aar') as aar:
         tess=w/'tess.jar'
         tess.write_bytes(aar.read('classes.jar'))
